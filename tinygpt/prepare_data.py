@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .tokenizer import TEXT_EXTS, CharTokenizer, WordTokenizer
+from .tokenizer import TEXT_EXTS, CharTokenizer, WordTokenizer, load_tokenizer
 
 
 def collect_files(root: Path) -> list[Path]:
@@ -73,6 +73,9 @@ def main() -> None:
     ap.add_argument("--max-vocab", type=int, default=8000,
                     help="word tokenizer: vocabulary cap (incl. <unk>)")
     ap.add_argument("--val-frac", type=float, default=0.1)
+    ap.add_argument("--fresh-tokenizer", action="store_true",
+                    help="rebuild the vocabulary even if one already exists "
+                         "(breaks checkpoint compatibility)")
     args = ap.parse_args()
 
     roots = [Path(p) for p in args.input]
@@ -89,7 +92,27 @@ def main() -> None:
         sys.exit("none of the --input paths contained any text")
     text = "\n\n".join(chunks)
 
-    if args.tokenizer == "char":
+    # Reuse an existing vocabulary when possible so already-trained
+    # checkpoints keep working: out-of-vocab characters are simply dropped
+    # (or mapped to <unk>), and the model resumes instead of restarting.
+    out_path = Path(args.out)
+    old_meta_path = out_path / "meta.json"
+    reuse = None
+    if old_meta_path.exists() and not args.fresh_tokenizer:
+        old = json.loads(old_meta_path.read_text())
+        cand = old.get("tokenizer") or {}
+        if cand.get("kind") == args.tokenizer:
+            reuse = cand
+            print(f"reusing existing {args.tokenizer} vocabulary "
+                  f"({len(cand.get('vocab', []))} symbols) — checkpoints stay "
+                  f"compatible (pass --fresh-tokenizer to rebuild it)")
+        else:
+            print(f"note: tokenizer kind changed to {args.tokenizer!r} — "
+                  f"building a fresh vocabulary (existing checkpoints will restart)")
+
+    if reuse is not None:
+        tok = load_tokenizer(reuse)
+    elif args.tokenizer == "char":
         tok = CharTokenizer.train(text)
     else:
         tok = WordTokenizer.train(text, min_freq=args.min_freq,
@@ -112,7 +135,7 @@ def main() -> None:
     if len(train_ids) < 128:
         sys.exit("not enough data left for training after the val split")
 
-    out = Path(args.out)
+    out = out_path
     out.mkdir(parents=True, exist_ok=True)
     train_ids.tofile(out / "train.bin")
     val_ids.tofile(out / "val.bin")

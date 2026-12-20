@@ -18,3 +18,6 @@ has something to learn from on day one. License texts are kept in
 | `npm-chalk/` | npmjs.com/package/chalk | MIT |
 | `pypi-requests/` | pypi.org/project/requests | Apache-2.0 |
 | `pypi-flask/` | pypi.org/project/flask | BSD-3-Clause |
+| `pallets-click/` | github.com/pallets/click | BSD-3-Clause |
+| `Textualize-rich/` | github.com/Textualize/rich | MIT |
+| `TheAlgorithms-Python/` | github.com/TheAlgorithms/Python | MIT |

@@ -153,6 +153,20 @@ def main() -> None:
     train_data = np.memmap(data_dir / "train.bin", dtype=np.uint16, mode="r")
     val_data = np.memmap(data_dir / "val.bin", dtype=np.uint16, mode="r")
 
+    # guard against a vocabulary that doesn't match the token files
+    # (e.g. an interrupted prepare_data run) — otherwise the model dies
+    # later with a cryptic embedding IndexError
+    if len(train_data) == 0:
+        sys.exit(f"{data_dir}/train.bin is empty — re-run prepare_data")
+    max_id = int(train_data.max())
+    if max_id >= vocab_size:
+        sys.exit(
+            f"data contains token id {max_id} but the vocabulary only has "
+            f"{vocab_size} symbols — meta.json and the .bin files are out of "
+            f"sync. Fix: .venv/bin/python -m tinygpt.prepare_data "
+            f"--input data/starter data/corpus --out data/tokens"
+        )
+
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     latest, best = out / "latest.pt", out / "best.pt"
