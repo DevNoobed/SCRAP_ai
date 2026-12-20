@@ -14,7 +14,12 @@ from collections import Counter
 
 UNK = "<unk>"
 _WORD_RE = re.compile(r"\w+|[^\w\s]|\s")
-TEXT_EXTS = {".txt", ".md", ".text"}
+# prose + the source-code extensions the starter corpus / scraper produce
+TEXT_EXTS = {
+    ".txt", ".md", ".text",
+    ".py", ".js", ".mjs", ".lua", ".luau", ".ts", ".tsx",
+    ".html", ".htm", ".css",
+}
 
 
 class CharTokenizer:

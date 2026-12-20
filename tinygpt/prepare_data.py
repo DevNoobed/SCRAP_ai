@@ -64,7 +64,8 @@ def read_corpus(root: Path) -> tuple[str, int]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--input", required=True, help="corpus file or directory")
+    ap.add_argument("--input", required=True, nargs="+",
+                    help="one or more corpus files/directories")
     ap.add_argument("--out", default="data/tokens", help="output directory")
     ap.add_argument("--tokenizer", choices=["char", "word"], default="char")
     ap.add_argument("--min-freq", type=int, default=1,
@@ -74,9 +75,19 @@ def main() -> None:
     ap.add_argument("--val-frac", type=float, default=0.1)
     args = ap.parse_args()
 
-    root = Path(args.input)
-    text, n_files = read_corpus(root)
-    print(f"read {n_files} file(s), {len(text):,} characters from {root}")
+    roots = [Path(p) for p in args.input]
+    chunks, total_files = [], 0
+    for root in roots:
+        if not root.exists():
+            print(f"warning: {root} does not exist — skipping")
+            continue
+        text, n_files = read_corpus(root)
+        print(f"read {n_files} file(s), {len(text):,} characters from {root}")
+        chunks.append(text)
+        total_files += n_files
+    if not chunks:
+        sys.exit("none of the --input paths contained any text")
+    text = "\n\n".join(chunks)
 
     if args.tokenizer == "char":
         tok = CharTokenizer.train(text)
@@ -113,7 +124,7 @@ def main() -> None:
         "num_train": int(len(train_ids)),
         "num_val": int(len(val_ids)),
         "val_frac": args.val_frac,
-        "source": str(root),
+        "source": ", ".join(str(r) for r in roots),
         "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=2))

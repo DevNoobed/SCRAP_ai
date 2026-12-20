@@ -1,38 +1,56 @@
 #!/usr/bin/env bash
 # Prep data (if needed) then train.
-#   ./train.sh                          # uses data/corpus, default settings
-#   ./train.sh data/mytext              # custom corpus folder
-#   ./train.sh data/corpus --steps 5000 --n-embd 384
-# Data is rebuilt automatically when files in the corpus change.
+#   ./train.sh                      # data/starter (ships with repo) + data/corpus
+#   ./train.sh data/mytext          # train ONLY on that path
+#   ./train.sh data/starter --steps 5000 --block-size 256
+# Tokens are rebuilt automatically whenever any input folder changes.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-CORPUS="data/corpus"
+INPUTS=()
 if [ $# -gt 0 ] && [[ "$1" != --* ]]; then
-  CORPUS="$1"
+  INPUTS=("$1")
   shift
+else
+  [ -d data/starter ] && INPUTS+=(data/starter)
+  [ -d data/corpus ] && INPUTS+=(data/corpus)
 fi
 
 if [ ! -f .venv/bin/python ]; then
   echo "no .venv — run ./setup.sh first" >&2
   exit 1
 fi
-
-if [ ! -e "$CORPUS" ]; then
-  echo "corpus '$CORPUS' does not exist." >&2
-  echo "put your .txt/.md/.jsonl training files there first, e.g.:" >&2
-  echo "  mkdir -p $CORPUS && cp /path/to/your/texts/* $CORPUS/" >&2
+if [ ${#INPUTS[@]} -eq 0 ]; then
+  echo "no training data found — put text files in data/corpus/ (see README)" >&2
   exit 1
 fi
+for inp in "${INPUTS[@]}"; do
+  if [ ! -e "$inp" ]; then
+    echo "data path '$inp' does not exist" >&2
+    exit 1
+  fi
+done
 
-# build (or rebuild) the tokenized data
-if [ ! -f data/tokens/train.bin ] \
-   || { [ -d "$CORPUS" ] && [ -n "$(find "$CORPUS" -newer data/tokens/train.bin -print -quit 2>/dev/null)" ]; } \
-   || { [ -f "$CORPUS" ] && [ "$CORPUS" -nt data/tokens/train.bin ]; }; then
-  echo "preparing data from $CORPUS ..."
-  .venv/bin/python -m tinygpt.prepare_data --input "$CORPUS" --out data/tokens
+needs_build=0
+if [ ! -f data/tokens/train.bin ]; then
+  needs_build=1
 else
-  echo "data/tokens up to date (corpus unchanged)"
+  for inp in "${INPUTS[@]}"; do
+    if [ -d "$inp" ]; then
+      if [ -n "$(find "$inp" -newer data/tokens/train.bin -print -quit 2>/dev/null)" ]; then
+        needs_build=1
+      fi
+    elif [ "$inp" -nt data/tokens/train.bin ]; then
+      needs_build=1
+    fi
+  done
+fi
+
+if [ "$needs_build" -eq 1 ]; then
+  echo "preparing data from: ${INPUTS[*]}"
+  .venv/bin/python -m tinygpt.prepare_data --input "${INPUTS[@]}" --out data/tokens
+else
+  echo "data/tokens up to date (${INPUTS[*]})"
 fi
 
 exec .venv/bin/python -m tinygpt.train --data data/tokens --out checkpoints/tiny "$@"
