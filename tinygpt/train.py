@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import signal
 import sys
 import time
 from dataclasses import asdict
@@ -21,6 +22,16 @@ import torch
 
 from .model import ModelConfig, TinyGPT
 from .tokenizer import load_tokenizer
+
+
+# set by Ctrl+C / pkill so training can save and exit cleanly
+_STOP_REQUESTED = False
+
+
+def _request_stop(signum, frame):
+    global _STOP_REQUESTED
+    _STOP_REQUESTED = True
+    print("\nstop signal received — will save at the end of this step...")
 
 
 def parse_args() -> argparse.Namespace:
@@ -137,6 +148,8 @@ def save_checkpoint(path: Path, model, optimizer, step: int, best_val: float,
 
 def main() -> None:
     args = parse_args()
+    signal.signal(signal.SIGTERM, _request_stop)
+    signal.signal(signal.SIGINT, _request_stop)
     if args.threads > 0:
         torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
@@ -172,11 +185,25 @@ def main() -> None:
     latest, best = out / "latest.pt", out / "best.pt"
 
     start_step, best_val = 0, float("inf")
-    resume_ok = latest.exists() and not args.no_resume
+    resume_ok = not args.no_resume and (latest.exists() or best.exists())
     ck = None
     if resume_ok:
-        ck = torch.load(latest, map_location="cpu", weights_only=False)
-        if ck.get("tokenizer") != meta["tokenizer"]:
+        # try latest, fall back to best (a kill mid-save can truncate latest)
+        for candidate in (latest, best):
+            if not candidate.exists():
+                continue
+            try:
+                ck = torch.load(candidate, map_location="cpu", weights_only=False)
+                if candidate != latest:
+                    print(f"warning: {latest.name} unreadable — recovered from {candidate.name}")
+                break
+            except Exception as e:
+                print(f"warning: could not load {candidate}: {e}")
+                ck = None
+        if ck is None:
+            resume_ok = False
+            print("warning: no usable checkpoint — starting fresh")
+        elif ck.get("tokenizer") != meta["tokenizer"]:
             print("note: tokenizer/vocab changed since that checkpoint — "
                   "starting fresh instead of resuming")
             resume_ok = False
@@ -238,6 +265,13 @@ def main() -> None:
         if args.grad_clip > 0:
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
         optimizer.step()
+
+        if _STOP_REQUESTED:
+            print(f"\nstop requested at step {step} — saving checkpoint...")
+            save_checkpoint(latest, model, optimizer, step, best_val,
+                            cfg, meta["tokenizer"], vocab_size)
+            print(f"saved {latest} — resume anytime with ./train.sh")
+            return
 
         tokens_since_log += X.numel()
         loss_val = loss.item()
