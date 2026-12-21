@@ -2,8 +2,8 @@ name: Build Windows installer
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -19,7 +19,9 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $appSource = Get-Content app.py -Raw
+          if ($appSource -notmatch 'APP_VERSION = "([0-9.]+)"') { throw 'APP_VERSION not found in app.py' }
+          $version = $Matches[1]
           "version=$version" >> $env:GITHUB_OUTPUT
           $app = Get-Content app.py -Raw
           $app = [regex]::Replace($app, 'APP_VERSION = "[^"]+"', "APP_VERSION = `"$version`"")
