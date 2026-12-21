@@ -30,7 +30,7 @@ BORDER = "#383835"
 TEXT = "#f3f2ed"
 MUTED = "#99978f"
 ACCENT = "#d97757"
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.5.1"
 GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
