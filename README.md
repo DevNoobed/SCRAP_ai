@@ -1,77 +1,81 @@
 # SCRAP
 
-**A local-first AI coding agent.** The desktop app connects to a server you run yourself. The server uses [Ollama](https://ollama.com/) to run open-weight models locally. No paid API key or SCRAP-hosted account is required.
+A local-first AI coding agent. SCRAP Desktop works on project folders on your own PC. The AI model runs through an Ollama server you control. No paid API keys or SCRAP-hosted account are required.
+
+## How it works
+
+- Desktop PC: opens your project folder, creates a temporary working copy, runs approved project commands, and shows a diff review.
+- AI server: runs Ollama and provides model responses. It does not need access to your project files.
+- Review: SCRAP does not copy staged file edits into your original project until you choose Apply changes.
 
 ## Quick start
 
 ### 1. Set up the AI server
 
-Requirements: Linux, macOS, or Windows, Python 3.11+, and [Ollama](https://ollama.com/download).
+Requirements: Linux, macOS, or Windows, Python 3.11+, and Ollama.
 
-Install Ollama, then pull a coding model:
+Install Ollama and pull a coding model:
 
-```bash
-ollama pull qwen2.5-coder:1.5b
-```
+    ollama pull qwen2.5-coder:1.5b
 
-Clone this repository and install the server:
+Clone the repository and install the server:
 
-```bash
-git clone https://github.com/DevNoobed/SCRAP_ai.git
-cd SCRAP_ai/server
-python -m venv .venv
-```
+    git clone https://github.com/DevNoobed/SCRAP_ai.git
+    cd SCRAP_ai/server
+    python -m venv .venv
 
 Activate the environment:
 
-- Linux/macOS: `source .venv/bin/activate`
-- Windows PowerShell: `.venv\Scripts\Activate.ps1`
+- Linux/macOS: source .venv/bin/activate
+- Windows PowerShell: .venv\Scripts\Activate.ps1
 
 Then install and start:
 
-```bash
-pip install -r requirements.txt
-cp .env.example .env
-uvicorn main:app --host 127.0.0.1 --port 8000
-```
+    pip install -r requirements.txt
 
-On Windows, copy `.env.example` to `.env` manually if `cp` is unavailable. Open `http://127.0.0.1:8000/v1/health` to check the server.
+Copy .env.example to .env, set a long random SCRAP_API_TOKEN, and start:
 
-### 2. Install the desktop app
+    uvicorn main:app --host 0.0.0.0 --port 8000
 
-Download the latest **SCRAP-Setup-*.exe** from [GitHub Releases](https://github.com/DevNoobed/SCRAP_ai/releases). Python and Ollama are only needed on the computer running the AI server.
+Use 0.0.0.0 only when other devices on your trusted private network need to connect. Restrict port 8000 in your firewall. Do not expose this development server directly to the public internet.
 
-To run the desktop app from source:
+### 2. Install SCRAP Desktop
 
-```bash
-pip install -r requirements.txt
-python app.py
-```
+Download the latest SCRAP-Setup installer from GitHub Releases.
 
-### 3. Connect the desktop app
+To run from source:
 
-1. Open SCRAP Desktop and choose **Server settings**.
-2. On the same computer, use `http://localhost:8000`.
-3. If the server is on another computer on your private network, use `http://SERVER-LAN-IP:8000` and start the server with `--host 0.0.0.0`.
-4. Enter the matching access token if you configured one.
-5. Choose a workspace name and describe your task.
+    pip install -r requirements.txt
+    python app.py
 
-## Projects and workspaces
+### 3. Connect and choose a project
 
-The server can only access folders inside its configured workspace root. By default, projects live in `server/workspaces`. Put a project folder there and enter its folder name in SCRAP's Workspace field. SCRAP does not currently browse arbitrary folders on the desktop PC.
+1. Open SCRAP Desktop.
+2. Open Server settings and enter your AI server address (same PC: http://localhost:8000; another computer: http://SERVER-LAN-IP:8000).
+3. Enter the same SCRAP_API_TOKEN configured on the server.
+4. Click Choose project… and select a folder on your Windows PC.
+5. Describe what you want SCRAP to build or change.
+
+## Review and command approvals
+
+SCRAP works on a temporary copy of the selected project. When it finishes, the diff review shows proposed file changes. Choose Apply changes to copy them into the original folder, or Discard to leave the original project unchanged.
+
+If SCRAP wants to run a terminal command (for example, tests or a build), it asks first. Read the command before approving it. Approved shell commands run with your Windows account's permissions. A working directory inside the temporary project copy does not sandbox commands from accessing other files or resources.
+
+Large dependency and generated folders such as .git, node_modules, .venv, dist, and build are excluded from the temporary copy.
 
 ## Models
 
-The default model is `qwen2.5-coder:1.5b`. It is small enough for modest hardware, but may struggle with complex tasks. Larger coding models can perform better and require more RAM. Pull another model through Ollama and select its exact name in SCRAP.
+The default model is qwen2.5-coder:1.5b. It is small enough for modest hardware, but may struggle with complex tasks or tool calling. Larger coding models can perform better and require more RAM.
 
 ## Privacy and security
 
-- Inference and project files stay on the computer running Ollama and the SCRAP server.
-- The desktop checks GitHub Releases for app updates.
-- Set a long random `SCRAP_API_TOKEN` before allowing other devices to connect.
-- Keep the server on a trusted private network. Do not port-forward it or expose it directly to the public internet.
-- Back up important projects before letting an AI agent edit them.
+- Project files are read and staged locally by the desktop app. The model server receives prompts and file contents needed for the task.
+- Keep the server API token private.
+- Keep the AI server on a trusted network and restrict inbound access with your firewall.
+- Back up important projects. Review diffs before applying.
+- Terminal approvals are not a full operating-system sandbox.
 
 ## Current limitations
 
-This is an early preview. SCRAP can list, read, and write files in its server workspace, and the desktop displays live planning/tool activity. Terminal execution, approval prompts, diff review/rollback, and MCP integrations are not implemented yet.
+This is an early preview. Review currently supports proposed file changes that SCRAP creates or updates; file deletion and per-hunk selection are not supported. Command approval is per command. MCP integrations and rollback after applying changes are not implemented yet.
