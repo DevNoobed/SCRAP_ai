@@ -20,7 +20,7 @@ TEXT = "#eeeeef"
 MUTED = "#92929c"
 ACCENT = "#b8a2ff"
 
-APP_VERSION = "0.2.2"
+APP_VERSION = "0.2.3"
 GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
@@ -427,10 +427,28 @@ class MainWindow(QMainWindow):
         self.worker.start()
 
     def request_finished(self, result):
+        allowed_tools = {"list_files", "read_file", "write_file"}
         for item in result.get("activity", []):
-            self.append_message("TOOL", item, MUTED)
+            if any(item == f"Using {name}" for name in allowed_tools):
+                self.append_message("TOOL", item, MUTED)
+
         self.history = result.get("history", self.history)
-        self.append_message("SCRAP", result.get("reply", "The server returned an empty response."))
+        reply = result.get("reply", "The server returned an empty response.")
+
+        # Older server builds or small models may leak an invalid tool-call
+        # representation into the reply. Show a useful message instead of
+        # displaying internal serialization/debug output.
+        if isinstance(reply, str) and (
+            "<nil>" in reply
+            or re.search(r'"name"\\s*:\\s*"[^"]+"\\s*,\\s*"arguments"\\s*:\\s*(?:null|<nil>)', reply)
+        ):
+            reply = (
+                "SCRAP received an invalid action from the model and safely stopped it. "
+                "Please try rephrasing your request. If this keeps happening, try a model "
+                "with stronger tool-calling support."
+            )
+
+        self.append_message("SCRAP", reply)
         self.send_button.setEnabled(True)
 
     def request_failed(self, error):
