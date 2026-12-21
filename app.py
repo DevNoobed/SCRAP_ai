@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QEvent, QThread, Signal, QSettings, QTimer, QStandardPaths
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QTextEdit, QLineEdit, QListWidget, QListWidgetItem, QFrame,
@@ -30,7 +30,7 @@ BORDER = "#383835"
 TEXT = "#f3f2ed"
 MUTED = "#99978f"
 ACCENT = "#d97757"
-APP_VERSION = "0.4.3"
+APP_VERSION = "0.4.4"
 GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
