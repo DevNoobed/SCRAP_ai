@@ -1,6 +1,10 @@
 import sys
+import os
+import re
+import tempfile
+import subprocess
 import requests
-from PySide6.QtCore import Qt, QEvent, QThread, Signal, QSettings
+from PySide6.QtCore import Qt, QEvent, QThread, Signal, QSettings, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
@@ -15,6 +19,67 @@ BORDER = "#2c2c32"
 TEXT = "#eeeeef"
 MUTED = "#92929c"
 ACCENT = "#b8a2ff"
+
+APP_VERSION = "0.2.1"
+GITHUB_REPO = "DevNoobed/SCRAP_ai"
+
+
+def version_tuple(value):
+    numbers = re.findall(r"\\d+", value)
+    return tuple(int(number) for number in numbers)
+
+
+class UpdateCheckWorker(QThread):
+    update_available = Signal(str, str)
+    finished_check = Signal()
+
+    def run(self):
+        try:
+            response = requests.get(
+                f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+                headers={"Accept": "application/vnd.github+json"},
+                timeout=8
+            )
+            response.raise_for_status()
+            release = response.json()
+            latest = release.get("tag_name", "").lstrip("v")
+            if latest and version_tuple(latest) > version_tuple(APP_VERSION):
+                installer = next(
+                    (asset.get("browser_download_url") for asset in release.get("assets", [])
+                     if asset.get("name", "").lower().endswith(".exe")
+                     and asset.get("name", "").startswith("SCRAP-Setup-")),
+                    None
+                )
+                if installer:
+                    self.update_available.emit(latest, installer)
+        except Exception:
+            pass
+        finally:
+            self.finished_check.emit()
+
+
+class UpdateDownloadWorker(QThread):
+    downloaded = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, url):
+        super().__init__()
+        self.url = url
+
+    def run(self):
+        try:
+            response = requests.get(self.url, stream=True, timeout=60)
+            response.raise_for_status()
+            handle = tempfile.NamedTemporaryFile(
+                prefix="SCRAP-update-", suffix=".exe", delete=False
+            )
+            with handle:
+                for chunk in response.iter_content(chunk_size=1024 * 128):
+                    if chunk:
+                        handle.write(chunk)
+            self.downloaded.emit(handle.name)
+        except Exception as error:
+            self.failed.emit(str(error))
 
 
 class ServerSettings(QDialog):
@@ -89,6 +154,9 @@ class MainWindow(QMainWindow):
         self.resize(1180, 780)
         self.build_ui()
         self.check_server()
+        self.update_worker = None
+        self.download_worker = None
+        QTimer.singleShot(1800, self.check_for_updates)
 
     def build_ui(self):
         root = QWidget()
@@ -203,6 +271,44 @@ class MainWindow(QMainWindow):
             QComboBox{{background:{ALT};color:{TEXT};border:1px solid {BORDER};border-radius:7px;padding:8px}}
             QLineEdit{{color:{TEXT}}}
         """)
+
+    def check_for_updates(self):
+        self.update_worker = UpdateCheckWorker(self)
+        self.update_worker.update_available.connect(self.offer_update)
+        self.update_worker.start()
+
+    def offer_update(self, version, download_url):
+        answer = QMessageBox.question(
+            self,
+            "SCRAP update available",
+            f"SCRAP {version} is available. You are using {APP_VERSION}.\\n\\nDownload and install the update now?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes
+        )
+        if answer == QMessageBox.Yes:
+            self.append_message("SCRAP", f"Downloading update {version}…", MUTED)
+            self.download_worker = UpdateDownloadWorker(download_url)
+            self.download_worker.downloaded.connect(self.install_update)
+            self.download_worker.failed.connect(self.update_failed)
+            self.download_worker.start()
+
+    def install_update(self, installer_path):
+        try:
+            subprocess.Popen([
+                installer_path,
+                "/CLOSEAPPLICATIONS",
+                "/RESTARTAPPLICATIONS"
+            ])
+            QApplication.quit()
+        except Exception as error:
+            self.update_failed(str(error))
+
+    def update_failed(self, error):
+        QMessageBox.warning(
+            self,
+            "SCRAP update failed",
+            f"The update could not be installed.\\n\\n{error}"
+        )
 
     def section(self, value):
         label = QLabel(value)
