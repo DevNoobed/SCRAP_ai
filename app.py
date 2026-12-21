@@ -681,7 +681,11 @@ class MainWindow(QMainWindow):
             self.worker.approval_requested.connect(self.approve_command)
             self.worker.completed.connect(self.code_finished)
             self.worker.failed.connect(self.request_failed)
-        self.worker.start()
+        self.worker.finished.connect(self.worker_thread_finished)
+        try:
+            self.worker.start()
+        except Exception as error:
+            self.request_failed(str(error))
 
     def chat_finished(self, reply, history):
         conversation = self.conversations[self.active_chat_id]
@@ -769,6 +773,11 @@ class MainWindow(QMainWindow):
     def request_failed(self, error):
         self.append_system_notice("SCRAP could not finish this request. " + error)
         self.finish_request()
+
+    def worker_thread_finished(self):
+        if self.request_busy:
+            self.append_system_notice("The background task ended without returning a result. Try again or choose a smaller model.")
+            self.finish_request()
 
     def closeEvent(self, event):
         if self.request_busy:
