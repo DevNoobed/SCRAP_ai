@@ -94,6 +94,7 @@ class ChatWorker(QThread):
         self.model = model
         self.history = list(history)
         self.prompt = prompt
+        self.thinking_level = "Medium"
 
     def run(self):
         try:
@@ -102,7 +103,10 @@ class ChatWorker(QThread):
                     "You are SCRAP, a helpful general-purpose AI assistant. "
                     "This is normal Chat mode, not a coding-agent task. "
                     "Answer questions conversationally. Do not claim to inspect or edit local files. "
-                    "If the user wants project files changed, tell them to switch to Code mode."
+                    "If the user wants project files changed, tell them to switch to Code mode. "
+                    f"Thinking level: {self.thinking_level}. "
+                    "Use concise planning for Low, balanced analysis for Medium, and more careful "
+                    "comparison of alternatives and verification for High."
                 )}
             ]
             messages.extend(self.history[-24:])
@@ -110,24 +114,12 @@ class ChatWorker(QThread):
             headers = {"X-SCRAP-Token": self.token} if self.token else {}
             response = requests.post(
                 f"{self.server_url}/v1/ollama/chat",
-                json={"model": self.model, "messages": messages, "stream": True,
+                json={"model": self.model, "messages": messages, "stream": False,
                       "options": {"temperature": 0.6}},
-                headers=headers, timeout=(10, 600), stream=True
+                headers=headers, timeout=(10, 600)
             )
             response.raise_for_status()
-            reply = ""
-            for line in response.iter_lines(decode_unicode=True):
-                if not line:
-                    continue
-                packet = json.loads(line)
-                token = (packet.get("message") or {}).get("content", "")
-                if token:
-                    reply += token
-                    self.token_received.emit(token)
-                if packet.get("done"):
-                    break
-            response.close()
-            reply = reply.strip()
+            reply = ((response.json().get("message") or {}).get("content") or "").strip()
             if not reply:
                 raise RuntimeError("The model returned an empty response.")
             self.completed.emit(reply, messages[1:] + [{"role": "assistant", "content": reply}])
@@ -195,6 +187,7 @@ class MainWindow(QMainWindow):
         self.server_url = self.settings.value("server_url", "http://localhost:8000")
         self.server_token = self.settings.value("server_token", "")
         self.model = self.settings.value("model", "qwen2.5-coder:1.5b")
+        self.thinking_level = self.settings.value("thinking_level", "Medium")
         self.project_path = self.settings.value("project_path", "")
         self.mode = self.settings.value("mode", "chat")
         self.worker = None
@@ -318,6 +311,7 @@ class MainWindow(QMainWindow):
 
         self.chat = QTextEdit()
         self.chat.setReadOnly(True)
+        self.chat.setObjectName("chatView")
         self.chat.setFrameShape(QFrame.NoFrame)
         self.chat.document().setDefaultStyleSheet(
             "pre { background:#292927; border:1px solid #383835; border-radius:8px; padding:12px; } "
@@ -326,7 +320,7 @@ class MainWindow(QMainWindow):
             "a { color:#e69a7f; } table { border-collapse:collapse; } "
             "th,td { border:1px solid #383835; padding:6px 9px; }"
         )
-        self.chat.setStyleSheet(f"background:{BG};border:0;padding:24px 10%;font-size:14px")
+        self.chat.setStyleSheet(f"background:{BG};border:0;padding:28px 8%;font-size:14px")
         body.addWidget(self.chat, 1)
 
         composer_shell = QFrame()
@@ -372,6 +366,12 @@ class MainWindow(QMainWindow):
         self.model_box.setToolTip("Choose the Ollama model for this conversation")
         self.model_box.currentTextChanged.connect(self.save_model)
         controls.addWidget(self.model_box)
+        self.thinking_box = QComboBox()
+        self.thinking_box.addItems(["Low", "Medium", "High"])
+        self.thinking_box.setCurrentText(self.thinking_level)
+        self.thinking_box.setToolTip("Choose how much planning and verification SCRAP should do")
+        self.thinking_box.currentTextChanged.connect(self.save_thinking)
+        controls.addWidget(self.thinking_box)
         self.send_button = QPushButton("↑")
         self.send_button.setObjectName("sendButton")
         self.send_button.setFixedSize(38, 36)
@@ -401,8 +401,9 @@ class MainWindow(QMainWindow):
             QPushButton#sendButton:hover {{ background:#e18464; }}
             QComboBox, QLineEdit {{
                 background:{PANEL}; color:{TEXT}; border:1px solid {BORDER};
-                border-radius:8px; padding:8px 10px; selection-background-color:{ACCENT};
+                border-radius:10px; padding:8px 10px; selection-background-color:{ACCENT};
             }}
+            QTextEdit#chatView {{ background:{BG}; }}
             QComboBox:focus, QLineEdit:focus {{ border:1px solid #71675f; }}
             QComboBox::drop-down {{ border:0; width:22px; }}
             QTextEdit {{ color:{TEXT}; selection-background-color:#75503f; }}
@@ -514,11 +515,16 @@ class MainWindow(QMainWindow):
     def message_html(self, speaker, message):
         safe_message = html.escape(str(message))
         rendered = markdown.markdown(safe_message, extensions=["fenced_code", "tables", "sane_lists"])
-        color = ACCENT if speaker == "YOU" else MUTED
+        if speaker == "YOU":
+            return (
+                f'<table width="100%" cellspacing="0" cellpadding="0"><tr><td align="right">'
+                f'<div style="display:inline-block;max-width:76%;background:#34322f;border:1px solid #45423d;'
+                f'border-radius:17px;padding:12px 16px;margin:12px 0 18px;color:{TEXT};'
+                f'line-height:1.7;font-size:14px">{rendered}</div></td></tr></table>'
+            )
         return (
-            f'<div style="margin:22px 0 28px">'
-            f'<p style="color:{color};font-size:10px;font-weight:700;letter-spacing:1.3px;margin-bottom:8px">{speaker}</p>'
-            f'<div style="color:{TEXT};line-height:1.75;font-size:14px">{rendered}</div></div>'
+            f'<div style="max-width:780px;margin:20px auto 30px;color:{TEXT};'
+            f'line-height:1.8;font-size:14px">{rendered}</div>'
         )
 
     def append_message(self, speaker, message):
@@ -640,6 +646,10 @@ class MainWindow(QMainWindow):
             self.project_hint.setText(Path(folder).name)
             self.append_system_notice(f"Project selected: {folder}")
 
+    def save_thinking(self, level):
+        self.thinking_level = level
+        self.settings.setValue("thinking_level", level)
+
     def save_model(self, model):
         if model.strip():
             self.model = model.strip()
@@ -682,14 +692,14 @@ class MainWindow(QMainWindow):
 
         if self.mode == "chat":
             self.worker = ChatWorker(self.server_url, self.server_token, self.model, conversation.get("chat_history", []), prompt)
+            self.worker.thinking_level = self.thinking_level
             self.worker.completed.connect(self.chat_finished)
-            self.worker.token_received.connect(self.chat_token_received)
             self.worker.failed.connect(self.request_failed)
         else:
             self.append_system_notice("Inspecting your selected project and preparing a working copy…")
             self.worker = LocalAgentWorker(
                 self.server_url, self.server_token, self.model,
-                self.project_path, prompt, conversation.get("code_history", [])
+                self.project_path, prompt, conversation.get("code_history", []), self.thinking_level
             )
             self.worker.activity.connect(self.update_activity)
             self.worker.approval_requested.connect(self.approve_command)
@@ -712,7 +722,6 @@ class MainWindow(QMainWindow):
         self.chat.ensureCursorVisible()
 
     def chat_finished(self, reply, history):
-        self.stream_started = False
         conversation = self.conversations[self.active_chat_id]
         conversation["chat_history"] = history
         conversation["messages"].append({"role": "assistant", "content": reply})
@@ -765,6 +774,7 @@ class MainWindow(QMainWindow):
     def set_request_busy(self, busy):
         self.request_busy = busy
         self.send_button.setEnabled(not busy)
+        self.thinking_box.setEnabled(not busy)
         self.send_button.setText("…" if busy else "↑")
         self.prompt.setEnabled(not busy)
         self.model_box.setEnabled(not busy)
