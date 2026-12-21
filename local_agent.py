@@ -39,6 +39,32 @@ def visible_entries(folder: Path):
             if p.name not in IGNORED and not p.name.startswith(".scrap-")]
 
 
+def recover_text_tool_call(content):
+    """Recover a small model's JSON tool-call imitation without trusting unknown tools."""
+    if not isinstance(content, str):
+        return None
+    candidate = content.strip()
+    if candidate.startswith("```"):
+        candidate = candidate.strip("`").strip()
+        if candidate.lower().startswith("json"):
+            candidate = candidate[4:].strip()
+    try:
+        payload = json.loads(candidate)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    name = payload.get("name")
+    arguments = payload.get("arguments", {})
+    if not isinstance(name, str) or not isinstance(arguments, dict):
+        return None
+    return {
+        "id": "scrap-recovered-text-call",
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
+
+
 def project_snapshot(root: Path, progress=None):
     """Collect a bounded file tree without sorting or traversing the entire project."""
     files = []
@@ -179,6 +205,13 @@ class LocalAgentWorker(QThread):
                 response.raise_for_status()
                 message = response.json().get("message", {})
                 calls = message.get("tool_calls") or []
+                if not calls:
+                    recovered_call = recover_text_tool_call(message.get("content", ""))
+                    if recovered_call:
+                        calls = [recovered_call]
+                        self.activity.emit(
+                            f"Recovered a JSON-style tool request: {recovered_call['function']['name']}"
+                        )
                 if not calls:
                     reply = message.get("content", "") or "The model returned an empty response."
                     changes = self.collect_changes(stage)
