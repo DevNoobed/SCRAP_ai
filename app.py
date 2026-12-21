@@ -25,7 +25,7 @@ GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
 def version_tuple(value):
-    numbers = re.findall(r"\\d+", value)
+    numbers = re.findall(r"\d+", value)
     return tuple(int(number) for number in numbers)
 
 
