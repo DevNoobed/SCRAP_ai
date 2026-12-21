@@ -463,9 +463,17 @@ class MainWindow(QMainWindow):
             self.settings.setValue("server_token", self.server_token)
             self.check_server()
 
-    def save_workspace(self):
-        self.workspace = self.workspace_input.text().strip() or "default"
-        self.settings.setValue("workspace", self.workspace)
+    def choose_project(self):
+        folder = QFileDialog.getExistingDirectory(
+            self, "Choose a project folder",
+            self.project_path or os.path.expanduser("~")
+        )
+        if folder:
+            self.project_path = folder
+            self.workspace_input.setText(folder)
+            self.settings.setValue("project_path", folder)
+            self.changed_files.clear()
+            self.changed_files.addItem("Project selected")
 
     def save_model(self, model):
         if model.strip():
