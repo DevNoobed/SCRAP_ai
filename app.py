@@ -85,6 +85,7 @@ class UpdateDownloadWorker(QThread):
 class ChatWorker(QThread):
     completed = Signal(str, list)
     failed = Signal(str)
+    token_received = Signal(str)
 
     def __init__(self, server_url, token, model, history, prompt):
         super().__init__()
@@ -109,13 +110,24 @@ class ChatWorker(QThread):
             headers = {"X-SCRAP-Token": self.token} if self.token else {}
             response = requests.post(
                 f"{self.server_url}/v1/ollama/chat",
-                json={"model": self.model, "messages": messages, "stream": False,
+                json={"model": self.model, "messages": messages, "stream": True,
                       "options": {"temperature": 0.6}},
-                headers=headers, timeout=(10, 600)
+                headers=headers, timeout=(10, 600), stream=True
             )
             response.raise_for_status()
-            message = response.json().get("message", {})
-            reply = message.get("content", "").strip()
+            reply = ""
+            for line in response.iter_lines(decode_unicode=True):
+                if not line:
+                    continue
+                packet = json.loads(line)
+                token = (packet.get("message") or {}).get("content", "")
+                if token:
+                    reply += token
+                    self.token_received.emit(token)
+                if packet.get("done"):
+                    break
+            response.close()
+            reply = reply.strip()
             if not reply:
                 raise RuntimeError("The model returned an empty response.")
             self.completed.emit(reply, messages[1:] + [{"role": "assistant", "content": reply}])
@@ -647,6 +659,7 @@ class MainWindow(QMainWindow):
         return super().eventFilter(obj, event)
 
     def send(self):
+        self.stream_started = False
         prompt = self.prompt.toPlainText().strip()
         if self.request_busy or not prompt or (self.worker and self.worker.isRunning()):
             return
@@ -670,6 +683,7 @@ class MainWindow(QMainWindow):
         if self.mode == "chat":
             self.worker = ChatWorker(self.server_url, self.server_token, self.model, conversation.get("chat_history", []), prompt)
             self.worker.completed.connect(self.chat_finished)
+            self.worker.token_received.connect(self.chat_token_received)
             self.worker.failed.connect(self.request_failed)
         else:
             self.append_system_notice("Inspecting your selected project and preparing a working copy…")
@@ -687,7 +701,18 @@ class MainWindow(QMainWindow):
         except Exception as error:
             self.request_failed(str(error))
 
+    def chat_token_received(self, token):
+        if not hasattr(self, "stream_started") or not self.stream_started:
+            self.append_message("SCRAP", "")
+            self.stream_started = True
+        cursor = self.chat.textCursor()
+        cursor.movePosition(cursor.End)
+        cursor.insertText(token)
+        self.chat.setTextCursor(cursor)
+        self.chat.ensureCursorVisible()
+
     def chat_finished(self, reply, history):
+        self.stream_started = False
         conversation = self.conversations[self.active_chat_id]
         conversation["chat_history"] = history
         conversation["messages"].append({"role": "assistant", "content": reply})
