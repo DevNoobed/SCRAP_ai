@@ -1,46 +1,37 @@
 import sys
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QEvent, QThread, Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
-    QPushButton, QTextEdit, QLineEdit, QFileDialog, QListWidget, QListWidgetItem,
-    QFrame, QMessageBox, QComboBox, QDialog, QDialogButtonBox
-)
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QFormLayout, QLabel, QPushButton, QTextEdit, QFileDialog, QListWidget, QFrame, QComboBox, QDialog, QDialogButtonBox
 from agent import ScrapAgent
 
-APP_NAME = "SCRAP"
-BG = "#111113"
-PANEL = "#19191d"
-PANEL_ALT = "#202025"
-BORDER = "#2c2c32"
-TEXT = "#eeeeef"
-MUTED = "#92929c"
-ACCENT = "#b8a2ff"
+BG, PANEL, ALT, BORDER = "#111113", "#19191d", "#202025", "#2c2c32"
+TEXT, MUTED, ACCENT = "#eeeeef", "#92929c", "#b8a2ff"
 
 
 class ApprovalDialog(QDialog):
     def __init__(self, command, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("SCRAP wants to run a command")
-        self.setMinimumWidth(520)
+        self.setWindowTitle("SCRAP · Command approval")
+        self.setMinimumWidth(500)
         layout = QVBoxLayout(self)
         title = QLabel("Allow terminal command?")
-        title.setStyleSheet("font-size: 17px; font-weight: 650;")
-        detail = QLabel("Review this command before SCRAP runs it in your selected workspace.")
-        detail.setStyleSheet(f"color: {MUTED};")
+        title.setStyleSheet("font-size:17px;font-weight:650")
+        detail = QLabel("This will run inside your selected workspace. Only approve commands you understand.")
+        detail.setWordWrap(True)
+        detail.setStyleSheet(f"color:{MUTED}")
         code = QLabel(command)
-        code.setTextInteractionFlags(Qt.TextSelectableByMouse)
         code.setWordWrap(True)
-        code.setStyleSheet(f"background: {BG}; border: 1px solid {BORDER}; padding: 12px; border-radius: 8px;")
-        layout.addWidget(title)
-        layout.addWidget(detail)
-        layout.addWidget(code)
+        code.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        code.setStyleSheet(f"background:{BG};border:1px solid {BORDER};padding:12px;border-radius:8px")
         buttons = QDialogButtonBox(QDialogButtonBox.Yes | QDialogButtonBox.No)
         buttons.button(QDialogButtonBox.Yes).setText("Run command")
         buttons.button(QDialogButtonBox.No).setText("Cancel")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+        layout.addWidget(title)
+        layout.addWidget(detail)
+        layout.addWidget(code)
         layout.addWidget(buttons)
 
 
@@ -52,22 +43,20 @@ class AgentWorker(QThread):
 
     def __init__(self, agent, prompt):
         super().__init__()
-        self.agent = agent
-        self.prompt = prompt
+        self.agent, self.prompt = agent, prompt
 
     def run(self):
         try:
-            result = self.agent.run(self.prompt, self.activity.emit, self.ask_approval)
-            self.answer.emit(result)
+            self.answer.emit(self.agent.run(self.prompt, self.activity.emit, self.ask_approval))
         except Exception as error:
             self.failed.emit(str(error))
 
     def ask_approval(self, command):
-        box = {"approved": False}
-        self.approval.emit(command, box)
-        while "waiting" in box:
-            self.msleep(50)
-        return box["approved"]
+        result = {"waiting": True, "approved": False}
+        self.approval.emit(command, result)
+        while result["waiting"]:
+            self.msleep(40)
+        return result["approved"]
 
 
 class MainWindow(QMainWindow):
@@ -78,188 +67,179 @@ class MainWindow(QMainWindow):
         self.workspace = Path.home()
         self.agent = ScrapAgent(self.workspace)
         self.worker = None
-        self._build_ui()
-        self._refresh_models()
+        self.build_ui()
+        self.refresh_models()
 
-    def _build_ui(self):
+    def build_ui(self):
         root = QWidget()
         self.setCentralWidget(root)
-        main = QHBoxLayout(root)
-        main.setContentsMargins(0, 0, 0, 0)
-        main.setSpacing(0)
+        layout = QHBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        sidebar = QFrame()
-        sidebar.setFixedWidth(246)
-        sidebar.setStyleSheet(f"background:{PANEL}; border-right:1px solid {BORDER};")
-        side = QVBoxLayout(sidebar)
+        side_frame = QFrame()
+        side_frame.setFixedWidth(246)
+        side_frame.setStyleSheet(f"background:{PANEL};border-right:1px solid {BORDER}")
+        side = QVBoxLayout(side_frame)
         side.setContentsMargins(16, 18, 16, 16)
         side.setSpacing(12)
 
         brand = QHBoxLayout()
-        logo = QLabel("S")
-        logo.setFixedSize(30, 30)
-        logo.setAlignment(Qt.AlignCenter)
-        logo.setStyleSheet(f"background:{ACCENT}; color:#17131f; font-weight:900; border-radius:9px; font-size:17px;")
+        mark = QLabel("S")
+        mark.setFixedSize(30, 30)
+        mark.setAlignment(Qt.AlignCenter)
+        mark.setStyleSheet(f"background:{ACCENT};color:#17131f;font-weight:900;border-radius:9px;font-size:17px")
         name = QLabel("SCRAP")
-        name.setStyleSheet("font-size:18px; font-weight:800; letter-spacing:2px;")
-        brand.addWidget(logo)
+        name.setStyleSheet("font-size:18px;font-weight:800;letter-spacing:2px")
+        brand.addWidget(mark)
         brand.addWidget(name)
         brand.addStretch()
         side.addLayout(brand)
 
-        new_chat = QPushButton("+   New task")
-        new_chat.clicked.connect(self._new_chat)
-        side.addWidget(new_chat)
-        section = QLabel("WORKSPACE")
-        section.setStyleSheet(f"color:{MUTED}; font-size:10px; font-weight:700; letter-spacing:1.5px; margin-top:14px;")
-        side.addWidget(section)
+        new_task = QPushButton("+   New task")
+        new_task.clicked.connect(self.new_chat)
+        side.addWidget(new_task)
+        side.addWidget(self.section("WORKSPACE"))
         self.workspace_label = QLabel(str(self.workspace))
         self.workspace_label.setWordWrap(True)
-        self.workspace_label.setStyleSheet(f"color:{TEXT}; background:{PANEL_ALT}; border:1px solid {BORDER}; border-radius:7px; padding:9px;")
+        self.workspace_label.setStyleSheet(f"background:{ALT};border:1px solid {BORDER};border-radius:7px;padding:9px")
         side.addWidget(self.workspace_label)
         choose = QPushButton("Choose folder")
-        choose.clicked.connect(self._choose_folder)
+        choose.clicked.connect(self.choose_folder)
         side.addWidget(choose)
-
-        section2 = QLabel("SESSIONS")
-        section2.setStyleSheet(f"color:{MUTED}; font-size:10px; font-weight:700; letter-spacing:1.5px; margin-top:18px;")
-        side.addWidget(section2)
+        side.addWidget(self.section("SESSIONS"))
         sessions = QListWidget()
         sessions.addItem("Current task")
-        sessions.setStyleSheet(f"background:transparent; border:0; color:{MUTED};")
+        sessions.setStyleSheet(f"background:transparent;border:0;color:{MUTED}")
         side.addWidget(sessions)
         side.addStretch()
-
-        local = QLabel("LOCAL MODEL")
-        local.setStyleSheet(f"color:{MUTED}; font-size:10px; font-weight:700; letter-spacing:1.5px;")
-        side.addWidget(local)
+        side.addWidget(self.section("LOCAL MODEL"))
         self.model_box = QComboBox()
         self.model_box.setEditable(True)
         self.model_box.addItems(["qwen2.5-coder:1.5b", "qwen2.5-coder:3b"])
-        self.model_box.setCurrentText("qwen2.5-coder:1.5b")
-        self.model_box.currentTextChanged.connect(self._set_model)
+        self.model_box.setCurrentText(self.agent.model)
+        self.model_box.currentTextChanged.connect(self.set_model)
         side.addWidget(self.model_box)
-        self.connection = QLabel("●  Checking Ollama…")
-        self.connection.setStyleSheet(f"color:{MUTED}; font-size:11px;")
+        self.connection = QLabel("Checking Ollama…")
+        self.connection.setStyleSheet(f"color:{MUTED};font-size:11px")
         side.addWidget(self.connection)
-        main.addWidget(side)
+        layout.addWidget(side_frame)
 
-        content = QWidget()
-        content.setStyleSheet(f"background:{BG}; color:{TEXT};")
-        body = QVBoxLayout(content)
+        main = QWidget()
+        main.setStyleSheet(f"background:{BG};color:{TEXT}")
+        body = QVBoxLayout(main)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
-
         top = QFrame()
         top.setFixedHeight(58)
-        top.setStyleSheet(f"background:{BG}; border-bottom:1px solid {BORDER};")
-        top_layout = QHBoxLayout(top)
-        top_layout.setContentsMargins(24, 0, 24, 0)
-        page = QLabel("New task")
-        page.setStyleSheet("font-size:14px; font-weight:650;")
-        top_layout.addWidget(page)
-        top_layout.addStretch()
-        version = QLabel("LOCAL AGENT  /  PREVIEW")
-        version.setStyleSheet(f"color:{MUTED}; font-size:10px; letter-spacing:1px;")
-        top_layout.addWidget(version)
+        top.setStyleSheet(f"border-bottom:1px solid {BORDER}")
+        top_row = QHBoxLayout(top)
+        top_row.setContentsMargins(24, 0, 24, 0)
+        heading = QLabel("New task")
+        heading.setStyleSheet("font-weight:650")
+        top_row.addWidget(heading)
+        top_row.addStretch()
+        preview = QLabel("LOCAL AGENT  /  PREVIEW")
+        preview.setStyleSheet(f"color:{MUTED};font-size:10px;letter-spacing:1px")
+        top_row.addWidget(preview)
         body.addWidget(top)
 
         self.chat = QTextEdit()
         self.chat.setReadOnly(True)
-        self.chat.setAcceptRichText(True)
-        self.chat.setPlaceholderText("Your conversation will appear here.")
-        self.chat.setStyleSheet(f"QTextEdit {{ background:{BG}; border:0; padding:28px 8%; color:{TEXT}; font-size:14px; selection-background-color:#514477; }}")
-        self.chat.setHtml(f'<div style="max-width:760px; margin:70px auto; color:{TEXT};"><div style="font-size:12px; color:{ACCENT}; letter-spacing:2px; font-weight:bold;">YOUR LOCAL CODING AGENT</div><h1 style="font-size:30px; margin-bottom:8px;">What are we building?</h1><p style="color:{MUTED}; font-size:14px;">Describe a task. SCRAP can inspect and edit files in your selected workspace.</p><p style="color:{MUTED}; font-size:12px; margin-top:30px;">Tip: start with a small task while testing your local model.</p></div>')
+        self.chat.setStyleSheet(f"background:{BG};border:0;padding:28px 8%;font-size:14px")
+        self.chat.setHtml(f'<div style="margin:70px auto"><p style="color:{ACCENT};letter-spacing:2px">YOUR LOCAL CODING AGENT</p><h1 style="font-size:30px">What are we building?</h1><p style="color:{MUTED}">Describe a task. SCRAP can inspect and edit files in your selected workspace.</p><p style="color:{MUTED}">Start with a small task while testing your local model.</p></div>')
         body.addWidget(self.chat, 1)
 
-        composer_wrap = QWidget()
-        composer_wrap.setStyleSheet(f"background:{BG};")
-        composer = QVBoxLayout(composer_wrap)
-        composer.setContentsMargins(24, 10, 24, 22)
-        composer.setSpacing(8)
+        composer = QWidget()
+        composer_layout = QVBoxLayout(composer)
+        composer_layout.setContentsMargins(24, 10, 24, 22)
         self.prompt = QTextEdit()
         self.prompt.setFixedHeight(94)
         self.prompt.setPlaceholderText("Ask SCRAP to build, debug, or explain something…")
-        self.prompt.setStyleSheet(f"QTextEdit {{ background:{PANEL}; border:1px solid {BORDER}; border-radius:11px; padding:12px; color:{TEXT}; font-size:14px; }}")
+        self.prompt.setStyleSheet(f"background:{PANEL};border:1px solid {BORDER};border-radius:11px;padding:12px;font-size:14px")
         self.prompt.installEventFilter(self)
         row = QHBoxLayout()
         hint = QLabel("Enter to send  ·  Shift + Enter for a new line")
-        hint.setStyleSheet(f"color:{MUTED}; font-size:11px;")
+        hint.setStyleSheet(f"color:{MUTED};font-size:11px")
         row.addWidget(hint)
         row.addStretch()
         self.send_button = QPushButton("Run task  ↗")
-        self.send_button.clicked.connect(self._send)
+        self.send_button.clicked.connect(self.send)
         row.addWidget(self.send_button)
-        composer.addWidget(self.prompt)
-        composer.addLayout(row)
-        body.addWidget(composer_wrap)
-        main.addWidget(content, 1)
+        composer_layout.addWidget(self.prompt)
+        composer_layout.addLayout(row)
+        body.addWidget(composer)
+        layout.addWidget(main, 1)
 
-        self.setStyleSheet(self.styleSheet() + f"""
-            QMainWindow {{ background:{BG}; }}
-            QPushButton {{ background:{PANEL_ALT}; color:{TEXT}; border:1px solid {BORDER}; border-radius:7px; padding:9px 12px; text-align:left; }}
-            QPushButton:hover {{ background:#2a2931; border-color:#55505f; }}
-            QPushButton:disabled {{ color:#666; }}
-            QComboBox {{ background:{PANEL_ALT}; color:{TEXT}; border:1px solid {BORDER}; border-radius:7px; padding:8px; }}
+        self.setStyleSheet(f"""
+            QMainWindow{{background:{BG}}}
+            QPushButton{{background:{ALT};color:{TEXT};border:1px solid {BORDER};border-radius:7px;padding:9px 12px;text-align:left}}
+            QPushButton:hover{{background:#2a2931;border-color:#55505f}}
+            QPushButton:disabled{{color:#666}}
+            QComboBox{{background:{ALT};color:{TEXT};border:1px solid {BORDER};border-radius:7px;padding:8px}}
         """)
 
+    def section(self, value):
+        label = QLabel(value)
+        label.setStyleSheet(f"color:{MUTED};font-size:10px;font-weight:700;letter-spacing:1.5px;margin-top:12px")
+        return label
+
     def eventFilter(self, obj, event):
-        if obj is self.prompt and event.type() == event.Type.KeyPress:
+        if obj is self.prompt and event.type() == QEvent.Type.KeyPress:
             if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not event.modifiers() & Qt.ShiftModifier:
-                self._send()
+                self.send()
                 return True
         return super().eventFilter(obj, event)
 
-    def _append(self, speaker, message, color=TEXT):
-        safe = (message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>"))
-        self.chat.append(f'<p style="color:{ACCENT if speaker == "YOU" else MUTED}; font-size:10px; font-weight:bold; letter-spacing:1.2px; margin-top:22px;">{speaker}</p><p style="color:{color}; font-size:14px; line-height:1.55;">{safe}</p>')
+    def append_message(self, speaker, message, color=TEXT):
+        safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
+        self.chat.append(f'<p style="color:{ACCENT if speaker == "YOU" else MUTED};font-size:10px;font-weight:bold;letter-spacing:1.2px;margin-top:22px">{speaker}</p><p style="color:{color};line-height:1.55">{safe}</p>')
 
-    def _send(self):
+    def send(self):
         prompt = self.prompt.toPlainText().strip()
         if not prompt or (self.worker and self.worker.isRunning()):
             return
         self.prompt.clear()
-        self._append("YOU", prompt)
+        self.append_message("YOU", prompt)
+        self.append_message("SCRAP", "Working…", MUTED)
         self.send_button.setEnabled(False)
-        self._append("SCRAP", "Working…", MUTED)
         self.worker = AgentWorker(self.agent, prompt)
-        self.worker.answer.connect(self._finished)
-        self.worker.activity.connect(lambda line: self._append("ACTIVITY", line, MUTED))
-        self.worker.approval.connect(self._approve_command)
-        self.worker.failed.connect(self._failed)
+        self.worker.answer.connect(self.finished)
+        self.worker.activity.connect(lambda line: self.append_message("ACTIVITY", line, MUTED))
+        self.worker.approval.connect(self.approve_command)
+        self.worker.failed.connect(self.failed)
         self.worker.start()
 
-    def _approve_command(self, command, result):
-        result["waiting"] = True
+    def approve_command(self, command, result):
         dialog = ApprovalDialog(command, self)
         result["approved"] = dialog.exec() == QDialog.Accepted
-        result.pop("waiting", None)
+        result["waiting"] = False
 
-    def _finished(self, answer):
-        self._append("SCRAP", answer)
+    def finished(self, answer):
+        self.append_message("SCRAP", answer)
         self.send_button.setEnabled(True)
 
-    def _failed(self, error):
-        self._append("ERROR", error, "#ff8e8e")
+    def failed(self, error):
+        self.append_message("ERROR", error, "#ff8e8e")
         self.send_button.setEnabled(True)
 
-    def _new_chat(self):
+    def new_chat(self):
         self.agent.reset_history()
         self.chat.clear()
-        self._append("SCRAP", "Fresh session. What should we work on?")
+        self.append_message("SCRAP", "Fresh session. What should we work on?")
 
-    def _choose_folder(self):
+    def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Choose project folder", str(self.workspace))
         if folder:
             self.workspace = Path(folder)
             self.workspace_label.setText(folder)
             self.agent.set_workspace(self.workspace)
 
-    def _set_model(self, model):
+    def set_model(self, model):
         if model.strip():
             self.agent.model = model.strip()
 
-    def _refresh_models(self):
+    def refresh_models(self):
         try:
             models = self.agent.list_models()
             if models:
@@ -269,17 +249,17 @@ class MainWindow(QMainWindow):
                 if current in models:
                     self.model_box.setCurrentText(current)
                 self.connection.setText("●  Ollama connected")
-                self.connection.setStyleSheet("color:#8fceaa; font-size:11px;")
+                self.connection.setStyleSheet("color:#8fceaa;font-size:11px")
             else:
-                self.connection.setText("●  Ollama is running, no models found")
+                self.connection.setText("●  Ollama running · no models installed")
         except Exception:
             self.connection.setText("●  Ollama not detected")
-            self.connection.setStyleSheet("color:#e49b9b; font-size:11px;")
+            self.connection.setStyleSheet("color:#e49b9b;font-size:11px")
 
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    app.setApplicationName(APP_NAME)
+    app.setApplicationName("SCRAP")
     app.setFont(QFont("Segoe UI", 10))
     window = MainWindow()
     window.show()
