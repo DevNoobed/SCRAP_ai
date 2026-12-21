@@ -4,6 +4,8 @@ import re
 import tempfile
 import subprocess
 import requests
+import json
+import markdown
 from PySide6.QtCore import Qt, QEvent, QThread, Signal, QSettings, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -91,7 +93,7 @@ class ServerSettings(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.url = QLineEdit(base_url)
-        self.url.setPlaceholderText("http://192.168.0.147:8000")
+        self.url.setPlaceholderText("http://localhost:8000")
         self.token = QLineEdit(token)
         self.token.setEchoMode(QLineEdit.Password)
         self.token.setPlaceholderText("Your SCRAP server token")
@@ -111,6 +113,7 @@ class ServerSettings(QDialog):
 class RequestWorker(QThread):
     completed = Signal(dict)
     failed = Signal(str)
+    activity = Signal(str)
 
     def __init__(self, base_url, token, prompt, model, workspace, history):
         super().__init__()
@@ -129,13 +132,27 @@ class RequestWorker(QThread):
             if self.token:
                 headers["X-SCRAP-Token"] = self.token
             response = requests.post(
-                f"{self.base_url}/v1/chat",
+                f"{self.base_url}/v1/chat/stream",
                 json=self.payload,
                 headers=headers,
-                timeout=300
+                timeout=(10, 600),
+                stream=True
             )
             response.raise_for_status()
-            self.completed.emit(response.json())
+            result = None
+            for line in response.iter_lines(decode_unicode=True):
+                if not line or not line.startswith("data:"):
+                    continue
+                event = json.loads(line[5:].strip())
+                if event.get("type") == "activity":
+                    self.activity.emit(event.get("message", "Working…"))
+                elif event.get("type") == "result":
+                    result = event.get("data", {})
+                elif event.get("type") == "error":
+                    raise RuntimeError(event.get("message", "Server error"))
+            if result is None:
+                raise RuntimeError("The server ended the stream without a result")
+            self.completed.emit(result)
         except requests.RequestException as error:
             detail = error.response.text if error.response is not None else str(error)
             self.failed.emit(detail)
@@ -145,7 +162,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.settings = QSettings("SCRAP", "Desktop")
-        self.server_url = self.settings.value("server_url", "http://192.168.0.147:8000")
+        self.server_url = self.settings.value("server_url", "http://localhost:8000")
         self.server_token = self.settings.value("server_token", "")
         self.model = self.settings.value("model", "qwen2.5-coder:1.5b")
         self.workspace = self.settings.value("workspace", "default")
@@ -245,6 +262,7 @@ class MainWindow(QMainWindow):
 
         self.chat = QTextEdit()
         self.chat.setReadOnly(True)
+        self.chat.document().setDefaultStyleSheet("pre { background:#30302e; border:1px solid #3d3d3a; border-radius:8px; padding:12px; } code { background:#30302e; color:#e7b49e; font-family:Consolas,monospace; } blockquote { border-left:3px solid #d97757; padding-left:12px; color:#9c9a92; } a { color:#d97757; } table { border-collapse:collapse; } th,td { border:1px solid #3d3d3a; padding:6px 9px; }")
         self.chat.setStyleSheet(
             f"background:{BG};border:0;padding:26px 8%;font-size:14px"
         )
@@ -371,8 +389,11 @@ class MainWindow(QMainWindow):
         return super().eventFilter(obj, event)
 
     def append_message(self, speaker, message, color=TEXT):
-        safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
-        self.chat.append(f'<p style="color:{ACCENT if speaker == "YOU" else MUTED};font-size:10px;font-weight:600;letter-spacing:1.2px;margin-top:22px">{speaker}</p><p style="color:{color};line-height:1.55">{safe}</p>')
+        rendered = markdown.markdown(str(message), extensions=["fenced_code", "tables", "sane_lists"])
+        self.chat.append(f'<p style="color:{ACCENT if speaker == "YOU" else MUTED};font-size:10px;font-weight:600;letter-spacing:1.2px;margin-top:22px">{speaker}</p><div style="color:{color};line-height:1.6">{rendered}</div>')
+
+    def update_activity(self, message):
+        self.append_message("WORKING", message, MUTED)
 
     def headers(self):
         if self.server_token:
@@ -424,16 +445,17 @@ class MainWindow(QMainWindow):
         self.save_workspace()
         self.prompt.clear()
         self.append_message("YOU", prompt)
-        self.append_message("SCRAP", "Working on your server…", MUTED)
+        self.append_message("SCRAP", "Planning your task…", MUTED)
         self.send_button.setEnabled(False)
         self.worker = RequestWorker(self.server_url, self.server_token, prompt, self.model, self.workspace, list(self.history))
+        self.worker.activity.connect(self.update_activity)
         self.worker.completed.connect(self.request_finished)
         self.worker.failed.connect(self.request_failed)
         self.worker.start()
 
     def request_finished(self, result):
         for item in result.get("activity", []):
-            self.append_message("WORKING", item, MUTED)
+            self.update_activity(item)
 
         self.history = result.get("history", self.history)
         reply = result.get("reply", "The server returned an empty response.")
