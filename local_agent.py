@@ -38,6 +38,45 @@ def visible_entries(folder: Path):
             if p.name not in IGNORED and not p.name.startswith(".scrap-")]
 
 
+def project_snapshot(root: Path):
+    """Build useful workspace context before asking a small local model to act."""
+    files = []
+    for path in sorted(root.rglob("*"), key=lambda item: str(item.relative_to(root)).lower()):
+        relative = path.relative_to(root)
+        if any(part in IGNORED or part.startswith(".scrap-") for part in relative.parts):
+            continue
+        if path.is_file():
+            files.append(str(relative).replace("\\", "/"))
+        if len(files) >= 300:
+            break
+
+    important = []
+    preferred = (
+        "README.md", "readme.md", "package.json", "pyproject.toml",
+        "requirements.txt", "Cargo.toml", "go.mod", "index.html",
+        "main.py", "app.py", "vite.config.js", "vite.config.ts"
+    )
+    for name in preferred:
+        path = root / name
+        if path.is_file() and path.stat().st_size <= 12000:
+            try:
+                important.append(f"--- {name} ---\\n{path.read_text(encoding='utf-8')[:12000]}")
+            except (OSError, UnicodeDecodeError):
+                pass
+        if sum(len(item) for item in important) >= 24000:
+            break
+
+    tree = "\\n".join(files) if files else "(No visible files found)"
+    docs = "\\n\\n".join(important) if important else "(No common project overview/config files found)"
+    return (
+        f"Selected project folder: {root.name}\\n"
+        f"Absolute local folder: {root}\\n"
+        f"Visible project file count (up to 300 shown): {len(files)}\\n"
+        f"Project file tree:\\n{tree}\\n\\n"
+        f"Project overview and configuration excerpts:\\n{docs}"
+    )
+
+
 class LocalAgentWorker(QThread):
     completed = Signal(dict)
     failed = Signal(str)
@@ -78,16 +117,22 @@ class LocalAgentWorker(QThread):
             self.activity.emit("Created an isolated working copy of your project")
 
             headers = {"X-SCRAP-Token": self.token} if self.token else {}
+            snapshot = project_snapshot(stage)
             messages = [{
                 "role": "system",
                 "content": (
-                    "You are SCRAP, a coding agent working on a COPY of the user's local project. "
-                    "Inspect files before editing. Use list_files and read_file, then write_file for real changes. "
+                    "You are SCRAP, a coding agent working on a COPY of the user's selected local project. "
+                    "The user has already selected the project. NEVER ask what project or folder they mean. "
+                    "The selected project name, file tree, and important project files are included below. "
+                    "For requests like 'read the project', 'what is this project?', or 'explain this codebase', "
+                    "inspect the supplied context and use list_files/read_file on relevant source files before answering. "
+                    "For coding tasks, inspect the relevant files first and use write_file for real changes. "
                     "Use run_command to test, build, or install dependencies when useful; every command will be "
                     "shown to the user for approval. The current directory is an isolated staged project copy. "
                     "Do not claim a command ran unless its tool result confirms it. Never invent tool results. "
                     "Stay inside the project. Make focused changes, run relevant checks when approved, and "
-                    "summarize the result. The user will review all file changes before they are applied."
+                    "summarize the result. The user will review all file changes before they are applied.\\n\\n"
+                    + snapshot
                 )
             }]
             messages.extend(self.history[-16:])
