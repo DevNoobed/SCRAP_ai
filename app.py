@@ -23,7 +23,7 @@ TEXT = "#f5f4ef"
 MUTED = "#9c9a92"
 ACCENT = "#d97757"
 
-APP_VERSION = "0.2.4"
+APP_VERSION = "0.2.5"
 GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
@@ -139,6 +139,7 @@ class RequestWorker(QThread):
                 stream=True
             )
             response.raise_for_status()
+            response.encoding = "utf-8"
             result = None
             for line in response.iter_lines(decode_unicode=True):
                 if not line or not line.startswith("data:"):
@@ -153,8 +154,8 @@ class RequestWorker(QThread):
             if result is None:
                 raise RuntimeError("The server ended the stream without a result")
             self.completed.emit(result)
-        except requests.RequestException as error:
-            detail = error.response.text if error.response is not None else str(error)
+        except Exception as error:
+            detail = error.response.text if isinstance(error, requests.RequestException) and error.response is not None else str(error)
             self.failed.emit(detail)
 
 
