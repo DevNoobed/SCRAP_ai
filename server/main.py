@@ -6,6 +6,7 @@ from typing import Any
 import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -121,32 +122,24 @@ def models(x_scrap_token: str | None = Header(default=None)):
         raise HTTPException(status_code=503, detail=f"Cannot reach Ollama: {error}")
 
 
-@app.post("/v1/chat")
-def chat(request: ChatRequest, x_scrap_token: str | None = Header(default=None)):
-    authorize(x_scrap_token)
+def run_agent(request: ChatRequest):
     root = workspace_path(request.workspace)
     model = request.model or DEFAULT_MODEL
     messages = [{
         "role": "system",
         "content": (
-            "You are SCRAP, an autonomous coding agent. Your job is to make real changes "
-            "inside the selected workspace, not merely explain how someone could make them. "
-            "For every coding task, inspect the relevant files first with list_files and read_file. "
-            "Then make the requested changes using write_file. You may create multiple files. "
-            "Use relative paths only and stay inside the selected workspace. "
-            "When the user asks to build or change something, do the work rather than giving "
-            "a tutorial. Never invent file contents, tool results, or claim a change succeeded "
-            "unless write_file returned success. If the request is unclear about an important "
-            "requirement, ask one focused question instead of guessing. "
-            "Use native tool calls only. Never print JSON examples of tool calls or explain "
-            "fictional functions. After completing the work, summarize what you changed and "
-            "list the affected file paths. Keep the final response concise."
+            "You are SCRAP, an autonomous coding agent. Make real changes inside the selected workspace. "
+            "For coding tasks, inspect files first with list_files and read_file, then make changes with write_file. "
+            "Use relative paths only and stay inside the workspace. Never claim a write succeeded unless the tool did. "
+            "Use native tool calls only. If a key requirement is unclear, ask one focused question. "
+            "After completing the work, summarize changes and affected paths."
         )
     }]
     messages.extend(request.history[-18:])
     messages.append({"role": "user", "content": request.prompt})
     activity = []
     changes = []
+    yield {"type": "activity", "message": "Planning task and preparing workspace"}
 
     for _ in range(10):
         try:
@@ -163,31 +156,26 @@ def chat(request: ChatRequest, x_scrap_token: str | None = Header(default=None))
             )
             response.raise_for_status()
         except requests.RequestException as error:
-            raise HTTPException(status_code=503, detail=f"Ollama request failed: {error}")
+            yield {"type": "error", "message": f"Ollama request failed: {error}"}
+            return
 
         message = response.json().get("message", {})
         calls = message.get("tool_calls") or []
-
         if not calls:
             content = message.get("content", "")
             try:
                 parsed = json.loads(content) if isinstance(content, str) else None
             except (TypeError, ValueError):
                 parsed = None
-
             if isinstance(parsed, dict) and ("name" in parsed or "arguments" in parsed):
-                content = (
-                    "I couldn't turn the model response into a real file action. "
-                    "Please retry with the file or feature you want changed."
-                )
+                content = "I couldn't turn the model response into a real file action. Please retry."
             messages.append({"role": "assistant", "content": content})
-            return {
-                "reply": content or "I didn't get a usable response. Please try again.",
-                "history": messages[1:],
-                "activity": activity,
-                "changes": changes,
-                "model": model,
-            }
+            yield {"type": "result", "data": {
+                "reply": content or "I didn't get a usable response.",
+                "history": messages[1:], "activity": activity,
+                "changes": changes, "model": model,
+            }}
+            return
 
         messages.append(message)
         valid_names = {"list_files", "read_file", "write_file"}
@@ -195,60 +183,82 @@ def chat(request: ChatRequest, x_scrap_token: str | None = Header(default=None))
             function = call.get("function") or {}
             name = function.get("name", "")
             args = function.get("arguments", {})
-
             if isinstance(args, str):
                 try:
                     args = json.loads(args)
                 except (TypeError, ValueError):
                     args = None
-
             if name not in valid_names or not isinstance(args, dict):
                 messages.pop()
-                return {
-                    "reply": "The model attempted an invalid action. SCRAP stopped safely; try the task again.",
-                    "history": messages[1:],
-                    "activity": activity,
-                    "changes": changes,
-                    "model": model,
-                }
-
+                yield {"type": "result", "data": {
+                    "reply": "The model attempted an invalid action. SCRAP stopped safely.",
+                    "history": messages[1:], "activity": activity,
+                    "changes": changes, "model": model,
+                }}
+                return
             if name in {"read_file", "write_file"} and not isinstance(args.get("path"), str):
                 messages.pop()
-                return {
-                    "reply": "The model attempted a file action without a valid relative path. Please retry.",
-                    "history": messages[1:],
-                    "activity": activity,
-                    "changes": changes,
-                    "model": model,
-                }
-
+                yield {"type": "result", "data": {
+                    "reply": "The model attempted a file action without a valid relative path.",
+                    "history": messages[1:], "activity": activity,
+                    "changes": changes, "model": model,
+                }}
+                return
             if name == "write_file" and not isinstance(args.get("content"), str):
                 messages.pop()
-                return {
-                    "reply": "The model attempted to write a file without file contents. No file was changed.",
-                    "history": messages[1:],
-                    "activity": activity,
-                    "changes": changes,
-                    "model": model,
-                }
+                yield {"type": "result", "data": {
+                    "reply": "The model attempted a write without file contents. No file was changed.",
+                    "history": messages[1:], "activity": activity,
+                    "changes": changes, "model": model,
+                }}
+                return
 
-            activity.append(f"Using {name}")
+            label = {
+                "list_files": f"Inspecting {args.get('path', '.')}",
+                "read_file": f"Reading {args.get('path', 'file')}",
+                "write_file": f"Building {args.get('path', 'file')}",
+            }[name]
+            activity.append(label)
+            yield {"type": "activity", "message": label}
             result = execute_tool(root, name, args)
-            if name == "write_file" and result.get("success"):
-                changes.append(args["path"])
-                activity.append(f"Updated {args['path']}")
-
-            # Ollama expects a tool response to identify the function that ran.
             messages.append({
-                "role": "tool",
-                "tool_name": name,
+                "role": "tool", "tool_name": name,
                 "content": json.dumps(result, ensure_ascii=False),
             })
+            if name == "write_file" and result.get("success"):
+                changes.append(args["path"])
+                label = f"Updated {args['path']}"
+                activity.append(label)
+                yield {"type": "activity", "message": label}
 
-    return {
-        "reply": "I reached the action limit for this task. Review the files changed so far and ask me to continue.",
-        "history": messages[1:],
-        "activity": activity,
-        "changes": changes,
-        "model": model,
-    }
+    yield {"type": "result", "data": {
+        "reply": "I reached the action limit. Review the files changed so far and ask me to continue.",
+        "history": messages[1:], "activity": activity,
+        "changes": changes, "model": model,
+    }}
+
+
+@app.post("/v1/chat")
+def chat(request: ChatRequest, x_scrap_token: str | None = Header(default=None)):
+    authorize(x_scrap_token)
+    final = None
+    for event in run_agent(request):
+        if event["type"] == "error":
+            raise HTTPException(status_code=503, detail=event["message"])
+        if event["type"] == "result":
+            final = event["data"]
+    return final or {"reply": "The agent ended without a result.", "history": [], "activity": [], "changes": []}
+
+
+@app.post("/v1/chat/stream")
+def chat_stream(request: ChatRequest, x_scrap_token: str | None = Header(default=None)):
+    authorize(x_scrap_token)
+
+    def events():
+        for event in run_agent(request):
+            yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+    })
