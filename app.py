@@ -6,13 +6,16 @@ import subprocess
 import requests
 import json
 import markdown
+import shutil
+from pathlib import Path
 from PySide6.QtCore import Qt, QEvent, QThread, Signal, QSettings, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QTextEdit, QLineEdit, QListWidget, QFrame, QComboBox,
-    QDialog, QDialogButtonBox, QFormLayout, QMessageBox
+    QDialog, QDialogButtonBox, QFormLayout, QMessageBox, QFileDialog
 )
+from local_agent import LocalAgentWorker
 
 BG = "#262624"
 SIDEBAR = "#1f1e1d"
@@ -23,7 +26,7 @@ TEXT = "#f5f4ef"
 MUTED = "#9c9a92"
 ACCENT = "#d97757"
 
-APP_VERSION = "0.2.5"
+APP_VERSION = "0.3.0"
 GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
@@ -99,7 +102,7 @@ class ServerSettings(QDialog):
         self.token.setPlaceholderText("Your SCRAP server token")
         form.addRow("Server address", self.url)
         form.addRow("Access token", self.token)
-        note = QLabel("The server runs the AI model and accesses its own workspace folders. Keep your access token private.")
+        note = QLabel("The server provides the AI model. Project files stay on this PC and are reviewed before applying.")
         note.setWordWrap(True)
         note.setStyleSheet(f"color:{MUTED};font-size:11px")
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -159,6 +162,33 @@ class RequestWorker(QThread):
             self.failed.emit(detail)
 
 
+class ChangeReviewDialog(QDialog):
+    def __init__(self, changes, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("SCRAP · Review changes")
+        self.resize(900, 650)
+        layout = QVBoxLayout(self)
+        heading = QLabel(f"Review {len(changes)} proposed file change(s)")
+        heading.setStyleSheet("font-size:16px;font-weight:600")
+        note = QLabel("These edits are in a temporary copy. Apply them to your project only if the diff looks right.")
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{MUTED}")
+        self.diff_view = QTextEdit()
+        self.diff_view.setReadOnly(True)
+        self.diff_view.setLineWrapMode(QTextEdit.NoWrap)
+        self.diff_view.setPlainText("\n\n".join(change["diff"] for change in changes))
+        self.diff_view.setStyleSheet(f"background:{PANEL};border:1px solid {BORDER};padding:10px;font-family:Consolas,monospace;font-size:11px")
+        buttons = QDialogButtonBox()
+        apply_button = buttons.addButton("Apply changes", QDialogButtonBox.AcceptRole)
+        discard_button = buttons.addButton("Discard", QDialogButtonBox.DestructiveRole)
+        apply_button.clicked.connect(self.accept)
+        discard_button.clicked.connect(self.reject)
+        layout.addWidget(heading)
+        layout.addWidget(note)
+        layout.addWidget(self.diff_view, 1)
+        layout.addWidget(buttons)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -166,7 +196,7 @@ class MainWindow(QMainWindow):
         self.server_url = self.settings.value("server_url", "http://localhost:8000")
         self.server_token = self.settings.value("server_token", "")
         self.model = self.settings.value("model", "qwen2.5-coder:1.5b")
-        self.workspace = self.settings.value("workspace", "default")
+        self.project_path = self.settings.value("project_path", "")
         self.history = []
         self.worker = None
         self.setWindowTitle("SCRAP")
@@ -207,11 +237,14 @@ class MainWindow(QMainWindow):
         side.addWidget(new_task)
 
         side.addWidget(self.section("WORKSPACE"))
-        self.workspace_input = QLineEdit(self.workspace)
-        self.workspace_input.setPlaceholderText("default")
-        self.workspace_input.setToolTip("Workspace folder on your Ubuntu server")
-        self.workspace_input.editingFinished.connect(self.save_workspace)
+        self.workspace_input = QLineEdit(self.project_path)
+        self.workspace_input.setReadOnly(True)
+        self.workspace_input.setPlaceholderText("No project selected")
+        self.workspace_input.setToolTip("Project folder on this PC")
+        choose_project = QPushButton("Choose project…")
+        choose_project.clicked.connect(self.choose_project)
         side.addWidget(self.workspace_input)
+        side.addWidget(choose_project)
 
         side.addWidget(self.section("CHANGED FILES"))
         self.changed_files = QListWidget()
@@ -443,35 +476,65 @@ class MainWindow(QMainWindow):
         prompt = self.prompt.toPlainText().strip()
         if not prompt or (self.worker and self.worker.isRunning()):
             return
-        self.save_workspace()
+        if not self.project_path or not Path(self.project_path).is_dir():
+            QMessageBox.information(self, "Choose a project", "Choose a project folder on this PC before starting a task.")
+            return
         self.prompt.clear()
         self.append_message("YOU", prompt)
-        self.append_message("SCRAP", "Planning your task…", MUTED)
+        self.append_message("SCRAP", "Planning task and creating a safe working copy…", MUTED)
         self.send_button.setEnabled(False)
-        self.worker = RequestWorker(self.server_url, self.server_token, prompt, self.model, self.workspace, list(self.history))
+        self.worker = LocalAgentWorker(
+            self.server_url, self.server_token, self.model,
+            self.project_path, prompt, list(self.history)
+        )
         self.worker.activity.connect(self.update_activity)
+        self.worker.approval_requested.connect(self.approve_command)
         self.worker.completed.connect(self.request_finished)
         self.worker.failed.connect(self.request_failed)
         self.worker.start()
 
+    def approve_command(self, details, approval):
+        ready, answer = approval
+        choice = QMessageBox.question(
+            self, "SCRAP wants to run a command",
+            details + "\n\nThis command runs in a temporary project copy, but may still access other resources available to your Windows account. Only approve commands you understand.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        answer["approved"] = choice == QMessageBox.Yes
+        ready.set()
+
     def request_finished(self, result):
         self.history = result.get("history", self.history)
-        reply = result.get("reply", "The server returned an empty response.")
-
-        self.changed_files.clear()
+        reply = result.get("reply", "The agent returned an empty response.")
         changes = result.get("changes", [])
-        if changes:
-            for path in changes:
-                self.changed_files.addItem(path)
-            self.append_message("FILES CHANGED", "\\n".join(changes), ACCENT)
-        else:
+        self.changed_files.clear()
+        for change in changes:
+            self.changed_files.addItem(change["path"])
+        if not changes:
             self.changed_files.addItem("No changes in this task")
-
         self.append_message("SCRAP", reply)
+
+        if changes:
+            dialog = ChangeReviewDialog(changes, self)
+            if dialog.exec() == QDialog.Accepted:
+                project = Path(result["project"]).resolve()
+                for change in changes:
+                    relative = Path(change["path"])
+                    target = (project / relative).resolve()
+                    if target != project and project not in target.parents:
+                        continue
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(change["staged"], target)
+                self.append_message("REVIEW", f"Applied {len(changes)} reviewed file change(s) to your project.", ACCENT)
+            else:
+                self.append_message("REVIEW", "Changes discarded. Your original project was left untouched.", MUTED)
+        stage = result.get("stage")
+        if stage:
+            shutil.rmtree(Path(stage).parent, ignore_errors=True)
         self.send_button.setEnabled(True)
 
     def request_failed(self, error):
-        self.append_message("CONNECTION ERROR", error, "#ff8e8e")
+        self.append_message("TASK FAILED", error, "#ff8e8e")
         self.send_button.setEnabled(True)
 
     def new_chat(self):
