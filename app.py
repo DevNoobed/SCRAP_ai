@@ -1,74 +1,94 @@
 import sys
-from pathlib import Path
-from PySide6.QtCore import Qt, QEvent, QThread, Signal
+import requests
+from PySide6.QtCore import Qt, QEvent, QThread, Signal, QSettings
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QFormLayout, QLabel, QPushButton, QTextEdit, QFileDialog, QListWidget, QFrame, QComboBox, QDialog, QDialogButtonBox
-from agent import ScrapAgent
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
+    QPushButton, QTextEdit, QLineEdit, QListWidget, QFrame, QComboBox,
+    QDialog, QDialogButtonBox, QFormLayout, QMessageBox
+)
 
-BG, PANEL, ALT, BORDER = "#111113", "#19191d", "#202025", "#2c2c32"
-TEXT, MUTED, ACCENT = "#eeeeef", "#92929c", "#b8a2ff"
+BG = "#111113"
+PANEL = "#19191d"
+ALT = "#202025"
+BORDER = "#2c2c32"
+TEXT = "#eeeeef"
+MUTED = "#92929c"
+ACCENT = "#b8a2ff"
 
 
-class ApprovalDialog(QDialog):
-    def __init__(self, command, parent=None):
+class ServerSettings(QDialog):
+    def __init__(self, base_url, token, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("SCRAP · Command approval")
-        self.setMinimumWidth(500)
+        self.setWindowTitle("SCRAP · Server connection")
+        self.setMinimumWidth(440)
         layout = QVBoxLayout(self)
-        title = QLabel("Allow terminal command?")
-        title.setStyleSheet("font-size:17px;font-weight:650")
-        detail = QLabel("This will run inside your selected workspace. Only approve commands you understand.")
-        detail.setWordWrap(True)
-        detail.setStyleSheet(f"color:{MUTED}")
-        code = QLabel(command)
-        code.setWordWrap(True)
-        code.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        code.setStyleSheet(f"background:{BG};border:1px solid {BORDER};padding:12px;border-radius:8px")
-        buttons = QDialogButtonBox(QDialogButtonBox.Yes | QDialogButtonBox.No)
-        buttons.button(QDialogButtonBox.Yes).setText("Run command")
-        buttons.button(QDialogButtonBox.No).setText("Cancel")
+        form = QFormLayout()
+        self.url = QLineEdit(base_url)
+        self.url.setPlaceholderText("http://192.168.0.147:8000")
+        self.token = QLineEdit(token)
+        self.token.setEchoMode(QLineEdit.Password)
+        self.token.setPlaceholderText("Your SCRAP server token")
+        form.addRow("Server address", self.url)
+        form.addRow("Access token", self.token)
+        note = QLabel("The server runs the AI model and accesses its own workspace folders. Keep your access token private.")
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{MUTED};font-size:11px")
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(title)
-        layout.addWidget(detail)
-        layout.addWidget(code)
+        layout.addLayout(form)
+        layout.addWidget(note)
         layout.addWidget(buttons)
 
 
-class AgentWorker(QThread):
-    answer = Signal(str)
-    activity = Signal(str)
-    approval = Signal(str, object)
+class RequestWorker(QThread):
+    completed = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, agent, prompt):
+    def __init__(self, base_url, token, prompt, model, workspace, history):
         super().__init__()
-        self.agent, self.prompt = agent, prompt
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.payload = {
+            "prompt": prompt,
+            "model": model,
+            "workspace": workspace,
+            "history": history
+        }
 
     def run(self):
         try:
-            self.answer.emit(self.agent.run(self.prompt, self.activity.emit, self.ask_approval))
-        except Exception as error:
-            self.failed.emit(str(error))
-
-    def ask_approval(self, command):
-        result = {"waiting": True, "approved": False}
-        self.approval.emit(command, result)
-        while result["waiting"]:
-            self.msleep(40)
-        return result["approved"]
+            headers = {}
+            if self.token:
+                headers["X-SCRAP-Token"] = self.token
+            response = requests.post(
+                f"{self.base_url}/v1/chat",
+                json=self.payload,
+                headers=headers,
+                timeout=300
+            )
+            response.raise_for_status()
+            self.completed.emit(response.json())
+        except requests.RequestException as error:
+            detail = error.response.text if error.response is not None else str(error)
+            self.failed.emit(detail)
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        self.settings = QSettings("SCRAP", "Desktop")
+        self.server_url = self.settings.value("server_url", "http://192.168.0.147:8000")
+        self.server_token = self.settings.value("server_token", "")
+        self.model = self.settings.value("model", "qwen2.5-coder:1.5b")
+        self.workspace = self.settings.value("workspace", "default")
+        self.history = []
+        self.worker = None
         self.setWindowTitle("SCRAP")
         self.resize(1180, 780)
-        self.workspace = Path.home()
-        self.agent = ScrapAgent(self.workspace)
-        self.worker = None
         self.build_ui()
-        self.refresh_models()
+        self.check_server()
 
     def build_ui(self):
         root = QWidget()
@@ -77,10 +97,10 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        side_frame = QFrame()
-        side_frame.setFixedWidth(246)
-        side_frame.setStyleSheet(f"background:{PANEL};border-right:1px solid {BORDER}")
-        side = QVBoxLayout(side_frame)
+        sidebar = QFrame()
+        sidebar.setFixedWidth(250)
+        sidebar.setStyleSheet(f"background:{PANEL};border-right:1px solid {BORDER}")
+        side = QVBoxLayout(sidebar)
         side.setContentsMargins(16, 18, 16, 16)
         side.setSpacing(12)
 
@@ -99,31 +119,35 @@ class MainWindow(QMainWindow):
         new_task = QPushButton("+   New task")
         new_task.clicked.connect(self.new_chat)
         side.addWidget(new_task)
-        side.addWidget(self.section("WORKSPACE"))
-        self.workspace_label = QLabel(str(self.workspace))
-        self.workspace_label.setWordWrap(True)
-        self.workspace_label.setStyleSheet(f"background:{ALT};border:1px solid {BORDER};border-radius:7px;padding:9px")
-        side.addWidget(self.workspace_label)
-        choose = QPushButton("Choose folder")
-        choose.clicked.connect(self.choose_folder)
-        side.addWidget(choose)
+        side.addWidget(self.section("SERVER WORKSPACE"))
+        self.workspace_input = QLineEdit(self.workspace)
+        self.workspace_input.setPlaceholderText("default")
+        self.workspace_input.setStyleSheet(f"background:{ALT};border:1px solid {BORDER};border-radius:7px;padding:9px")
+        self.workspace_input.editingFinished.connect(self.save_workspace)
+        side.addWidget(self.workspace_input)
+        workspace_hint = QLabel("Folder on your Ubuntu server")
+        workspace_hint.setStyleSheet(f"color:{MUTED};font-size:10px")
+        side.addWidget(workspace_hint)
         side.addWidget(self.section("SESSIONS"))
         sessions = QListWidget()
         sessions.addItem("Current task")
         sessions.setStyleSheet(f"background:transparent;border:0;color:{MUTED}")
         side.addWidget(sessions)
         side.addStretch()
-        side.addWidget(self.section("LOCAL MODEL"))
+        side.addWidget(self.section("MODEL"))
         self.model_box = QComboBox()
         self.model_box.setEditable(True)
-        self.model_box.addItems(["qwen2.5-coder:1.5b", "qwen2.5-coder:3b"])
-        self.model_box.setCurrentText(self.agent.model)
-        self.model_box.currentTextChanged.connect(self.set_model)
+        self.model_box.addItems([self.model])
+        self.model_box.setCurrentText(self.model)
+        self.model_box.currentTextChanged.connect(self.save_model)
         side.addWidget(self.model_box)
-        self.connection = QLabel("Checking Ollama…")
+        self.connection = QLabel("●  Checking server…")
         self.connection.setStyleSheet(f"color:{MUTED};font-size:11px")
         side.addWidget(self.connection)
-        layout.addWidget(side_frame)
+        settings_button = QPushButton("⚙   Server settings")
+        settings_button.clicked.connect(self.open_settings)
+        side.addWidget(settings_button)
+        layout.addWidget(side)
 
         main = QWidget()
         main.setStyleSheet(f"background:{BG};color:{TEXT}")
@@ -139,15 +163,15 @@ class MainWindow(QMainWindow):
         heading.setStyleSheet("font-weight:650")
         top_row.addWidget(heading)
         top_row.addStretch()
-        preview = QLabel("LOCAL AGENT  /  PREVIEW")
-        preview.setStyleSheet(f"color:{MUTED};font-size:10px;letter-spacing:1px")
-        top_row.addWidget(preview)
+        self.server_badge = QLabel("REMOTE SERVER")
+        self.server_badge.setStyleSheet(f"color:{ACCENT};font-size:10px;letter-spacing:1px")
+        top_row.addWidget(self.server_badge)
         body.addWidget(top)
 
         self.chat = QTextEdit()
         self.chat.setReadOnly(True)
         self.chat.setStyleSheet(f"background:{BG};border:0;padding:28px 8%;font-size:14px")
-        self.chat.setHtml(f'<div style="margin:70px auto"><p style="color:{ACCENT};letter-spacing:2px">YOUR LOCAL CODING AGENT</p><h1 style="font-size:30px">What are we building?</h1><p style="color:{MUTED}">Describe a task. SCRAP can inspect and edit files in your selected workspace.</p><p style="color:{MUTED}">Start with a small task while testing your local model.</p></div>')
+        self.chat.setHtml(f'<div style="margin:70px auto"><p style="color:{ACCENT};letter-spacing:2px">YOUR REMOTE CODING AGENT</p><h1 style="font-size:30px">What are we building?</h1><p style="color:{MUTED}">SCRAP runs on your Ubuntu server. Choose a server workspace and describe what you want to build.</p><p style="color:{MUTED}">Your Windows PC is the interface. Your ProDesk handles the AI.</p></div>')
         body.addWidget(self.chat, 1)
 
         composer = QWidget()
@@ -177,6 +201,7 @@ class MainWindow(QMainWindow):
             QPushButton:hover{{background:#2a2931;border-color:#55505f}}
             QPushButton:disabled{{color:#666}}
             QComboBox{{background:{ALT};color:{TEXT};border:1px solid {BORDER};border-radius:7px;padding:8px}}
+            QLineEdit{{color:{TEXT}}}
         """)
 
     def section(self, value):
@@ -195,66 +220,78 @@ class MainWindow(QMainWindow):
         safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
         self.chat.append(f'<p style="color:{ACCENT if speaker == "YOU" else MUTED};font-size:10px;font-weight:bold;letter-spacing:1.2px;margin-top:22px">{speaker}</p><p style="color:{color};line-height:1.55">{safe}</p>')
 
+    def headers(self):
+        if self.server_token:
+            return {"X-SCRAP-Token": self.server_token}
+        return {}
+
+    def check_server(self):
+        try:
+            response = requests.get(f"{self.server_url.rstrip('/')}/v1/models", headers=self.headers(), timeout=4)
+            response.raise_for_status()
+            data = response.json()
+            models = data.get("models", [])
+            current = self.model_box.currentText()
+            self.model_box.clear()
+            self.model_box.addItems(models or [current])
+            if current in models:
+                self.model_box.setCurrentText(current)
+            elif data.get("default"):
+                self.model_box.setCurrentText(data["default"])
+                self.model = data["default"]
+            self.connection.setText("●  Server connected")
+            self.connection.setStyleSheet("color:#8fceaa;font-size:11px")
+        except Exception:
+            self.connection.setText("●  Server unavailable")
+            self.connection.setStyleSheet("color:#e49b9b;font-size:11px")
+
+    def open_settings(self):
+        dialog = ServerSettings(self.server_url, self.server_token, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.server_url = dialog.url.text().strip().rstrip("/")
+            self.server_token = dialog.token.text().strip()
+            self.settings.setValue("server_url", self.server_url)
+            self.settings.setValue("server_token", self.server_token)
+            self.check_server()
+
+    def save_workspace(self):
+        self.workspace = self.workspace_input.text().strip() or "default"
+        self.settings.setValue("workspace", self.workspace)
+
+    def save_model(self, model):
+        if model.strip():
+            self.model = model.strip()
+            self.settings.setValue("model", self.model)
+
     def send(self):
         prompt = self.prompt.toPlainText().strip()
         if not prompt or (self.worker and self.worker.isRunning()):
             return
+        self.save_workspace()
         self.prompt.clear()
         self.append_message("YOU", prompt)
-        self.append_message("SCRAP", "Working…", MUTED)
+        self.append_message("SCRAP", "Working on your server…", MUTED)
         self.send_button.setEnabled(False)
-        self.worker = AgentWorker(self.agent, prompt)
-        self.worker.answer.connect(self.finished)
-        self.worker.activity.connect(lambda line: self.append_message("ACTIVITY", line, MUTED))
-        self.worker.approval.connect(self.approve_command)
-        self.worker.failed.connect(self.failed)
+        self.worker = RequestWorker(self.server_url, self.server_token, prompt, self.model, self.workspace, list(self.history))
+        self.worker.completed.connect(self.request_finished)
+        self.worker.failed.connect(self.request_failed)
         self.worker.start()
 
-    def approve_command(self, command, result):
-        dialog = ApprovalDialog(command, self)
-        result["approved"] = dialog.exec() == QDialog.Accepted
-        result["waiting"] = False
-
-    def finished(self, answer):
-        self.append_message("SCRAP", answer)
+    def request_finished(self, result):
+        for item in result.get("activity", []):
+            self.append_message("TOOL", item, MUTED)
+        self.history = result.get("history", self.history)
+        self.append_message("SCRAP", result.get("reply", "The server returned an empty response."))
         self.send_button.setEnabled(True)
 
-    def failed(self, error):
-        self.append_message("ERROR", error, "#ff8e8e")
+    def request_failed(self, error):
+        self.append_message("CONNECTION ERROR", error, "#ff8e8e")
         self.send_button.setEnabled(True)
 
     def new_chat(self):
-        self.agent.reset_history()
+        self.history = []
         self.chat.clear()
         self.append_message("SCRAP", "Fresh session. What should we work on?")
-
-    def choose_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Choose project folder", str(self.workspace))
-        if folder:
-            self.workspace = Path(folder)
-            self.workspace_label.setText(folder)
-            self.agent.set_workspace(self.workspace)
-
-    def set_model(self, model):
-        if model.strip():
-            self.agent.model = model.strip()
-
-    def refresh_models(self):
-        try:
-            models = self.agent.list_models()
-            if models:
-                current = self.model_box.currentText()
-                self.model_box.clear()
-                self.model_box.addItems(models)
-                if current in models:
-                    self.model_box.setCurrentText(current)
-                self.connection.setText("●  Ollama connected")
-                self.connection.setStyleSheet("color:#8fceaa;font-size:11px")
-            else:
-                self.connection.setText("●  Ollama running · no models installed")
-        except Exception:
-            self.connection.setText("●  Ollama not detected")
-            self.connection.setStyleSheet("color:#e49b9b;font-size:11px")
 
 
 if __name__ == "__main__":

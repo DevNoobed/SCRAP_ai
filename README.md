@@ -1,41 +1,29 @@
-# SCRAP
+# SCRAP Desktop
 
-A local-first AI coding agent for Windows, inspired by the focused workflow of Claude Code.
+The Windows desktop client for SCRAP. It connects to your Ubuntu SCRAP Server; the AI model and agent tools run on the server, not on this PC.
 
-## What this preview includes
+## Server
 
-- Dark desktop interface with a workspace selector and model picker
-- Local Ollama model connection (no paid API key)
-- Agent tool loop for listing, reading, and writing project files
-- Terminal commands require your approval every time
-- File access is restricted to the folder you select
-- Windows installer built by GitHub Actions
+Default address: `http://192.168.0.147:8000`
 
-## Requirements
+Install and start the server by following [server/README.md](server/README.md) on the Ubuntu machine. Configure the matching access token in **Server settings** inside the desktop app.
+
+## Windows requirements
 
 - Windows 10/11, 64-bit
-- [Ollama for Windows](https://ollama.com/download)
-- A local model, for example:
+- Reachable SCRAP Server on your local network
 
-```powershell
-ollama pull qwen2.5-coder:1.5b
-```
+You do not need Python, Ollama, or a model installed on Windows when using the packaged installer.
 
-For better coding quality, try `qwen2.5-coder:3b` if your PC has enough memory.
+## First use
 
-## Run from source
-
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-python app.py
-```
-
-## Safety notes
-
-SCRAP can write files inside the selected workspace. It asks before every terminal command, but approved shell commands can still perform destructive actions. Only approve commands you understand and keep backups of important projects. Do not select your whole drive as the workspace.
+1. Install SCRAP using the Windows setup file from GitHub Releases.
+2. Start the SCRAP Server on Ubuntu.
+3. Open SCRAP Desktop and choose **Server settings**.
+4. Confirm the address `http://192.168.0.147:8000` and enter the server token configured in the server's `.env`.
+5. Select a server workspace name (default: `default`).
+6. Ask SCRAP to inspect or edit files inside that server workspace.
 
 ## Preview limitations
 
-This is an early preview. Conversations are kept in memory only for the current session. There is no automatic project indexing, diff review, undo system, or persistent conversation database yet.
+This is an early preview. Projects must currently exist on the Ubuntu server inside its configured workspace root. File tools are enabled; terminal execution, streaming tokens, persistent sessions and diff review are still being developed.
