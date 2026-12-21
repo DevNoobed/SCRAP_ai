@@ -12,15 +12,16 @@ from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QFormLayout, QMessageBox
 )
 
-BG = "#111113"
-PANEL = "#19191d"
-ALT = "#202025"
-BORDER = "#2c2c32"
-TEXT = "#eeeeef"
-MUTED = "#92929c"
-ACCENT = "#b8a2ff"
+BG = "#262624"
+SIDEBAR = "#1f1e1d"
+PANEL = "#30302e"
+ALT = "#34332f"
+BORDER = "#3d3d3a"
+TEXT = "#f5f4ef"
+MUTED = "#9c9a92"
+ACCENT = "#d97757"
 
-APP_VERSION = "0.2.3"
+APP_VERSION = "0.2.4"
 GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
@@ -166,43 +167,43 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
 
         sidebar = QFrame()
-        sidebar.setFixedWidth(258)
-        sidebar.setStyleSheet(f"background:{PANEL};border-right:1px solid {BORDER}")
+        sidebar.setFixedWidth(256)
+        sidebar.setStyleSheet(f"background:{SIDEBAR};border-right:1px solid {BORDER}")
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(18, 20, 18, 18)
-        side.setSpacing(10)
+        side.setContentsMargins(16, 18, 16, 14)
+        side.setSpacing(8)
 
         brand = QHBoxLayout()
-        mark = QLabel("S")
-        mark.setFixedSize(30, 30)
-        mark.setAlignment(Qt.AlignCenter)
-        mark.setStyleSheet(f"background:{ACCENT};color:#17131f;font-weight:900;border-radius:9px;font-size:17px")
+        logo = QLabel("✺")
+        logo.setStyleSheet(f"color:{ACCENT};font-size:25px")
         name = QLabel("SCRAP")
-        name.setStyleSheet("font-size:18px;font-weight:800;letter-spacing:2px")
-        brand.addWidget(mark)
+        name.setStyleSheet("font-family:Georgia;font-size:21px;font-weight:500")
+        brand.addWidget(logo)
         brand.addWidget(name)
         brand.addStretch()
         side.addLayout(brand)
 
-        new_task = QPushButton("+   New task")
+        new_task = QPushButton("＋   New task")
         new_task.setMinimumHeight(40)
         new_task.clicked.connect(self.new_chat)
         side.addWidget(new_task)
-        side.addWidget(self.section("SERVER WORKSPACE"))
+
+        side.addWidget(self.section("WORKSPACE"))
         self.workspace_input = QLineEdit(self.workspace)
         self.workspace_input.setPlaceholderText("default")
-        self.workspace_input.setStyleSheet(f"background:{ALT};border:1px solid {BORDER};border-radius:7px;padding:9px")
+        self.workspace_input.setToolTip("Workspace folder on your Ubuntu server")
         self.workspace_input.editingFinished.connect(self.save_workspace)
         side.addWidget(self.workspace_input)
-        workspace_hint = QLabel("Folder on your Ubuntu server")
-        workspace_hint.setStyleSheet(f"color:{MUTED};font-size:10px")
-        side.addWidget(workspace_hint)
-        side.addWidget(self.section("SESSIONS"))
-        sessions = QListWidget()
-        sessions.addItem("Current task")
-        sessions.setStyleSheet(f"background:transparent;border:0;color:{MUTED}")
-        side.addWidget(sessions)
-        side.addStretch()
+
+        side.addWidget(self.section("CHANGED FILES"))
+        self.changed_files = QListWidget()
+        self.changed_files.setMinimumHeight(150)
+        self.changed_files.setStyleSheet(
+            f"background:transparent;border:0;color:{TEXT};font-size:12px"
+        )
+        self.changed_files.addItem("No changes yet")
+        side.addWidget(self.changed_files, 1)
+
         side.addWidget(self.section("MODEL"))
         self.model_box = QComboBox()
         self.model_box.setEditable(True)
@@ -210,9 +211,11 @@ class MainWindow(QMainWindow):
         self.model_box.setCurrentText(self.model)
         self.model_box.currentTextChanged.connect(self.save_model)
         side.addWidget(self.model_box)
-        self.connection = QLabel("●  Checking server…")
+
+        self.connection = QLabel("Checking server…")
         self.connection.setStyleSheet(f"color:{MUTED};font-size:11px")
         side.addWidget(self.connection)
+
         settings_button = QPushButton("⚙   Server settings")
         settings_button.clicked.connect(self.open_settings)
         side.addWidget(settings_button)
@@ -223,41 +226,52 @@ class MainWindow(QMainWindow):
         body = QVBoxLayout(main)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
+
         top = QFrame()
-        top.setFixedHeight(58)
+        top.setFixedHeight(52)
         top.setStyleSheet(f"border-bottom:1px solid {BORDER}")
         top_row = QHBoxLayout(top)
-        top_row.setContentsMargins(24, 0, 24, 0)
-        heading = QLabel("New task")
-        heading.setStyleSheet("font-weight:650")
-        top_row.addWidget(heading)
+        top_row.setContentsMargins(22, 0, 22, 0)
+        self.heading = QLabel("New task")
+        self.heading.setStyleSheet("font-size:14px;font-weight:600")
+        top_row.addWidget(self.heading)
         top_row.addStretch()
-        self.server_badge = QLabel("REMOTE SERVER")
-        self.server_badge.setStyleSheet(f"color:{ACCENT};font-size:10px;letter-spacing:1px")
+        self.server_badge = QLabel("LOCAL SERVER")
+        self.server_badge.setStyleSheet(
+            f"color:{MUTED};font-size:10px;letter-spacing:1px"
+        )
         top_row.addWidget(self.server_badge)
         body.addWidget(top)
 
         self.chat = QTextEdit()
         self.chat.setReadOnly(True)
-        self.chat.setStyleSheet(f"background:{BG};border:0;padding:28px 8%;font-size:14px")
-        self.chat.setHtml(f'<div style="margin:70px auto"><p style="color:{ACCENT};letter-spacing:2px">YOUR REMOTE CODING AGENT</p><h1 style="font-size:30px">What are we building?</h1><p style="color:{MUTED}">SCRAP runs on your Ubuntu server. Choose a server workspace and describe what you want to build.</p><p style="color:{MUTED}">Your Windows PC is the interface. Your ProDesk handles the AI.</p></div>')
+        self.chat.setStyleSheet(
+            f"background:{BG};border:0;padding:26px 8%;font-size:14px"
+        )
+        self.show_welcome()
         body.addWidget(self.chat, 1)
 
         composer = QWidget()
         composer_layout = QVBoxLayout(composer)
-        composer_layout.setContentsMargins(24, 10, 24, 22)
+        composer_layout.setContentsMargins(24, 10, 24, 20)
         self.prompt = QTextEdit()
         self.prompt.setFixedHeight(112)
-        self.prompt.setPlaceholderText("Ask SCRAP to build, debug, or explain something…")
-        self.prompt.setStyleSheet(f"background:{PANEL};border:1px solid {BORDER};border-radius:11px;padding:12px;font-size:14px")
+        self.prompt.setPlaceholderText(
+            "Tell SCRAP what to build, change, or fix in your project…"
+        )
+        self.prompt.setStyleSheet(
+            f"background:{PANEL};border:1px solid {BORDER};"
+            "border-radius:18px;padding:14px;font-size:14px"
+        )
         self.prompt.installEventFilter(self)
+
         row = QHBoxLayout()
-        hint = QLabel("Enter to send  ·  Shift + Enter for a new line")
+        hint = QLabel("Enter to run  ·  Shift + Enter for a new line")
         hint.setStyleSheet(f"color:{MUTED};font-size:11px")
         row.addWidget(hint)
         row.addStretch()
         self.send_button = QPushButton("Run task  ↗")
-        self.send_button.setMinimumHeight(38)
+        self.send_button.setMinimumHeight(36)
         self.send_button.clicked.connect(self.send)
         row.addWidget(self.send_button)
         composer_layout.addWidget(self.prompt)
@@ -266,54 +280,45 @@ class MainWindow(QMainWindow):
         layout.addWidget(main, 1)
 
         self.setStyleSheet(f"""
-            QMainWindow, QWidget {{ background: {BG}; color: {TEXT}; }}
-            QFrame {{ border: 0; }}
+            QMainWindow, QWidget {{ background:{BG}; color:{TEXT}; }}
+            QFrame {{ border:0; }}
             QPushButton {{
-                background: {ALT};
-                color: {TEXT};
-                border: 1px solid {BORDER};
-                border-radius: 8px;
-                padding: 10px 13px;
-                text-align: left;
-                font-size: 12px;
+                background:{PANEL}; color:{TEXT}; border:1px solid {BORDER};
+                border-radius:9px; padding:9px 12px; text-align:left;
+                font-size:12px;
             }}
-            QPushButton:hover {{ background: #292832; border-color: #514b61; }}
-            QPushButton:pressed {{ background: #302d3a; }}
-            QPushButton:disabled {{ color: #666; background: #1b1b20; }}
+            QPushButton:hover {{ background:{ALT}; border-color:#5a5954; }}
+            QPushButton:pressed {{ background:#3a3935; }}
+            QPushButton:disabled {{ color:#77736d; background:#292825; }}
             QComboBox, QLineEdit {{
-                background: {ALT};
-                color: {TEXT};
-                border: 1px solid {BORDER};
-                border-radius: 8px;
-                padding: 9px 10px;
-                selection-background-color: {ACCENT};
+                background:{PANEL}; color:{TEXT}; border:1px solid {BORDER};
+                border-radius:8px; padding:9px 10px;
+                selection-background-color:{ACCENT};
             }}
             QComboBox:focus, QLineEdit:focus, QTextEdit:focus {{
-                border: 1px solid #75669b;
+                border:1px solid #71675f;
             }}
-            QTextEdit {{
-                color: {TEXT};
-                selection-background-color: #51466c;
-            }}
-            QListWidget {{
-                background: transparent;
-                border: 0;
-                outline: 0;
-            }}
-            QScrollBar:vertical {{
-                background: transparent;
-                width: 8px;
-                margin: 2px;
-            }}
+            QTextEdit {{ color:{TEXT}; selection-background-color:#75503f; }}
+            QListWidget {{ background:transparent; border:0; outline:0; }}
+            QScrollBar:vertical {{ background:transparent; width:7px; margin:2px; }}
             QScrollBar::handle:vertical {{
-                background: #393841;
-                border-radius: 4px;
-                min-height: 28px;
+                background:#55534d; border-radius:3px; min-height:24px;
             }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-                height: 0;
-            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
         """)
+
+    def show_welcome(self):
+        self.chat.setHtml(
+            f'<div style="margin:72px auto 0;max-width:720px">'
+            f'<p style="color:{ACCENT};font-size:13px;letter-spacing:2px">✺  SCRAP CODING AGENT</p>'
+            f'<h1 style="font-family:Georgia;font-size:36px;font-weight:400;margin:18px 0 12px">'
+            'What are we building?</h1>'
+            f'<p style="color:{MUTED};font-size:14px;line-height:1.7">'
+            'Describe a feature, ask for a bug fix, or let SCRAP work through your project. '
+            'It can inspect and edit files directly inside the selected server workspace.</p>'
+            f'<p style="color:{MUTED};font-size:12px;margin-top:24px">'
+            'Your Windows app is the interface. Your Ubuntu server runs the agent.</p></div>'
+        )
 
     def check_for_updates(self):
         self.update_worker = UpdateCheckWorker(self)
@@ -355,7 +360,7 @@ class MainWindow(QMainWindow):
 
     def section(self, value):
         label = QLabel(value)
-        label.setStyleSheet(f"color:{MUTED};font-size:10px;font-weight:700;letter-spacing:1.5px;margin-top:12px")
+        label.setStyleSheet(f"color:{MUTED};font-size:11px;font-weight:600;letter-spacing:1.2px;margin-top:14px")
         return label
 
     def eventFilter(self, obj, event):
@@ -367,7 +372,7 @@ class MainWindow(QMainWindow):
 
     def append_message(self, speaker, message, color=TEXT):
         safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")
-        self.chat.append(f'<p style="color:{ACCENT if speaker == "YOU" else MUTED};font-size:10px;font-weight:bold;letter-spacing:1.2px;margin-top:22px">{speaker}</p><p style="color:{color};line-height:1.55">{safe}</p>')
+        self.chat.append(f'<p style="color:{ACCENT if speaker == "YOU" else MUTED};font-size:10px;font-weight:600;letter-spacing:1.2px;margin-top:22px">{speaker}</p><p style="color:{color};line-height:1.55">{safe}</p>')
 
     def headers(self):
         if self.server_token:
@@ -427,26 +432,20 @@ class MainWindow(QMainWindow):
         self.worker.start()
 
     def request_finished(self, result):
-        allowed_tools = {"list_files", "read_file", "write_file"}
         for item in result.get("activity", []):
-            if any(item == f"Using {name}" for name in allowed_tools):
-                self.append_message("TOOL", item, MUTED)
+            self.append_message("WORKING", item, MUTED)
 
         self.history = result.get("history", self.history)
         reply = result.get("reply", "The server returned an empty response.")
 
-        # Older server builds or small models may leak an invalid tool-call
-        # representation into the reply. Show a useful message instead of
-        # displaying internal serialization/debug output.
-        if isinstance(reply, str) and (
-            "<nil>" in reply
-            or re.search(r'"name"\\s*:\\s*"[^"]+"\\s*,\\s*"arguments"\\s*:\\s*(?:null|<nil>)', reply)
-        ):
-            reply = (
-                "SCRAP received an invalid action from the model and safely stopped it. "
-                "Please try rephrasing your request. If this keeps happening, try a model "
-                "with stronger tool-calling support."
-            )
+        self.changed_files.clear()
+        changes = result.get("changes", [])
+        if changes:
+            for path in changes:
+                self.changed_files.addItem(path)
+            self.append_message("FILES CHANGED", "\\n".join(changes), ACCENT)
+        else:
+            self.changed_files.addItem("No changes in this task")
 
         self.append_message("SCRAP", reply)
         self.send_button.setEnabled(True)
@@ -458,7 +457,10 @@ class MainWindow(QMainWindow):
     def new_chat(self):
         self.history = []
         self.chat.clear()
-        self.append_message("SCRAP", "Fresh session. What should we work on?")
+        self.changed_files.clear()
+        self.changed_files.addItem("No changes yet")
+        self.heading.setText("New task")
+        self.show_welcome()
 
 
 if __name__ == "__main__":
