@@ -203,6 +203,7 @@ def chat(request: ChatRequest, x_scrap_token: str | None = Header(default=None))
                     args = None
 
             if name not in valid_names or not isinstance(args, dict):
+                messages.pop()
                 return {
                     "reply": "The model attempted an invalid action. SCRAP stopped safely; try the task again.",
                     "history": messages[1:],
@@ -212,6 +213,7 @@ def chat(request: ChatRequest, x_scrap_token: str | None = Header(default=None))
                 }
 
             if name in {"read_file", "write_file"} and not isinstance(args.get("path"), str):
+                messages.pop()
                 return {
                     "reply": "The model attempted a file action without a valid relative path. Please retry.",
                     "history": messages[1:],
@@ -221,6 +223,7 @@ def chat(request: ChatRequest, x_scrap_token: str | None = Header(default=None))
                 }
 
             if name == "write_file" and not isinstance(args.get("content"), str):
+                messages.pop()
                 return {
                     "reply": "The model attempted to write a file without file contents. No file was changed.",
                     "history": messages[1:],
