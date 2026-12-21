@@ -65,7 +65,7 @@ class LocalAgentWorker(QThread):
     activity = Signal(str)
     approval_requested = Signal(str, object)
 
-    def __init__(self, server_url, token, model, project_path, prompt, history=None, thinking_level="Medium"):
+    def __init__(self, server_url, token, model, project_path, prompt, history=None, thinking_level="Medium", max_steps=24):
         super().__init__()
         self.server_url = server_url.rstrip("/")
         self.token = token
@@ -74,6 +74,7 @@ class LocalAgentWorker(QThread):
         self.prompt = prompt
         self.history = history or []
         self.thinking_level = thinking_level
+        self.max_steps = max(1, min(64, int(max_steps)))
         self.allowed_file_reads = False
         self.allowed_file_writes = False
 
@@ -129,8 +130,8 @@ class LocalAgentWorker(QThread):
             messages.extend(self.history[-16:])
             messages.append({"role": "user", "content": self.prompt})
             activity = []
-            for step in range(16):
-                self.activity.emit(f"Thinking with {self.model} · agent step {step + 1}/16")
+            for step in range(self.max_steps):
+                self.activity.emit(f"Waiting for {self.model} · iteration {step + 1}/{self.max_steps}")
                 response = requests.post(
                     f"{self.server_url}/v1/ollama/chat",
                     json={
@@ -157,6 +158,7 @@ class LocalAgentWorker(QThread):
                     return
 
                 messages.append(message)
+                self.activity.emit(f"Model requested {len(calls)} tool action(s) · iteration {step + 1}/{self.max_steps}")
                 for call in calls:
                     function = call.get("function") or {}
                     name = function.get("name", "")
@@ -182,7 +184,7 @@ class LocalAgentWorker(QThread):
 
             changes = self.collect_changes(stage)
             self.completed.emit({
-                "reply": "I reached the action limit. You can review the work completed so far.",
+                "reply": f"I reached the configured limit of {self.max_steps} agent iterations. You can review the work completed so far, or increase the limit and try again.",
                 "history": messages[1:], "changes": changes, "stage": str(stage),
                 "project": str(self.project_path), "activity": activity,
             })
