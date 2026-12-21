@@ -50,30 +50,12 @@ def project_snapshot(root: Path):
         if len(files) >= 300:
             break
 
-    important = []
-    preferred = (
-        "README.md", "readme.md", "package.json", "pyproject.toml",
-        "requirements.txt", "Cargo.toml", "go.mod", "index.html",
-        "main.py", "app.py", "vite.config.js", "vite.config.ts"
-    )
-    for name in preferred:
-        path = root / name
-        if path.is_file() and path.stat().st_size <= 12000:
-            try:
-                important.append(f"--- {name} ---\n{path.read_text(encoding='utf-8')[:12000]}")
-            except (OSError, UnicodeDecodeError):
-                pass
-        if sum(len(item) for item in important) >= 24000:
-            break
-
     tree = "\n".join(files) if files else "(No visible files found)"
-    docs = "\n\n".join(important) if important else "(No common project overview/config files found)"
     return (
         f"Selected project folder: {root.name}\n"
         f"Absolute local folder: {root}\n"
         f"Visible project file count (up to 300 shown): {len(files)}\n"
-        f"Project file tree:\n{tree}\n\n"
-        f"Project overview and configuration excerpts:\n{docs}"
+        f"Project file tree:\n{tree}"
     )
 
 
