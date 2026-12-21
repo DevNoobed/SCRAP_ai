@@ -509,7 +509,7 @@ class MainWindow(QMainWindow):
             content = message.get("content", "")
             parts.append(self.message_html("YOU" if speaker == "user" else "SCRAP", content))
         self.chat.setHtml("<div style='max-width:820px;margin:0 auto'>" + "".join(parts) + "</div>")
-        self.chat.moveCursor(self.chat.textCursor().End)
+        self.chat.moveCursor(QTextCursor.MoveOperation.End)
 
     def message_html(self, speaker, message):
         safe_message = html.escape(str(message))
