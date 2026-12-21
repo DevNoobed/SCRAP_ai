@@ -18,7 +18,7 @@ OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 DEFAULT_MODEL = os.getenv("SCRAP_DEFAULT_MODEL", "qwen2.5-coder:1.5b")
 API_TOKEN = os.getenv("SCRAP_API_TOKEN", "").strip()
 
-app = FastAPI(title="SCRAP Server", version="0.2.4")
+app = FastAPI(title="SCRAP Server", version="0.3.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -236,6 +236,18 @@ def run_agent(request: ChatRequest):
         "history": messages[1:], "activity": activity,
         "changes": changes, "model": model,
     }}
+
+
+@app.post("/v1/ollama/chat")
+def ollama_chat(payload: dict[str, Any], x_scrap_token: str | None = Header(default=None)):
+    """Authenticated Ollama proxy. Project tools execute locally in the desktop app."""
+    authorize(x_scrap_token)
+    try:
+        response = requests.post(f"{OLLAMA_URL}/api/chat", json=payload, timeout=600)
+        response.raise_for_status()
+        return response.json()
+    except requests.RequestException as error:
+        raise HTTPException(status_code=503, detail=f"Cannot reach Ollama: {error}")
 
 
 @app.post("/v1/chat")
