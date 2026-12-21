@@ -149,16 +149,66 @@ def chat(request: ChatRequest, x_scrap_token: str | None = Header(default=None))
         message = response.json().get("message", {})
         messages.append(message)
         calls = message.get("tool_calls", [])
-        if not calls:
-            return {"reply": message.get("content", ""), "history": messages[1:], "activity": activity, "model": model}
 
+        # Some small Ollama models occasionally mistake ordinary text for a tool
+        # call (for example: name="hi", arguments=null). Never execute or expose
+        # malformed tool-call payloads.
+        if not calls:
+            content = message.get("content", "")
+            try:
+                import json
+                parsed = json.loads(content) if isinstance(content, str) else None
+            except (TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict) and ("name" in parsed or "arguments" in parsed):
+                messages.pop()
+                return {
+                    "reply": "I couldn't interpret that response as a valid action. Try asking again, or describe the file you want me to work on.",
+                    "history": messages[1:],
+                    "activity": activity,
+                    "model": model,
+                }
+            return {"reply": content or "I didn't get a usable response. Please try again.", "history": messages[1:], "activity": activity, "model": model}
+
+        valid_names = {"list_files", "read_file", "write_file"}
         for call in calls:
-            function = call.get("function", {})
+            function = call.get("function") or {}
             name = function.get("name", "")
             args = function.get("arguments", {})
+
             if isinstance(args, str):
                 import json
-                args = json.loads(args)
+                try:
+                    args = json.loads(args)
+                except (TypeError, ValueError):
+                    args = None
+
+            if name not in valid_names or not isinstance(args, dict):
+                messages.pop()
+                return {
+                    "reply": "The model attempted an invalid or incomplete action, so SCRAP safely stopped it. Try rephrasing your request, or use a more capable tool-calling model.",
+                    "history": messages[1:],
+                    "activity": activity,
+                    "model": model,
+                }
+
+            if name in {"read_file", "write_file"} and not args.get("path"):
+                messages.pop()
+                return {
+                    "reply": "The model tried to use a file action without specifying a file path. Please mention the exact file or folder.",
+                    "history": messages[1:],
+                    "activity": activity,
+                    "model": model,
+                }
+            if name == "write_file" and not isinstance(args.get("content"), str):
+                messages.pop()
+                return {
+                    "reply": "The model tried to write a file without providing its contents. Please try the request again.",
+                    "history": messages[1:],
+                    "activity": activity,
+                    "model": model,
+                }
+
             activity.append(f"Using {name}")
             result = execute_tool(root, name, args)
             messages.append({"role": "tool", "content": __import__("json").dumps(result, ensure_ascii=False)})
