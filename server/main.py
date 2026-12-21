@@ -243,8 +243,26 @@ def ollama_chat(payload: dict[str, Any], x_scrap_token: str | None = Header(defa
     """Authenticated Ollama proxy. Project tools execute locally in the desktop app."""
     authorize(x_scrap_token)
     try:
-        response = requests.post(f"{OLLAMA_URL}/api/chat", json=payload, timeout=600)
+        response = requests.post(
+            f"{OLLAMA_URL}/api/chat",
+            json=payload,
+            timeout=(10, 600),
+            stream=bool(payload.get("stream")),
+        )
         response.raise_for_status()
+        if payload.get("stream"):
+            def chunks():
+                try:
+                    for line in response.iter_lines():
+                        if line:
+                            yield line + b"\n"
+                finally:
+                    response.close()
+            return StreamingResponse(
+                chunks(),
+                media_type="application/x-ndjson",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
         return response.json()
     except requests.RequestException as error:
         raise HTTPException(status_code=503, detail=f"Cannot reach Ollama: {error}")
