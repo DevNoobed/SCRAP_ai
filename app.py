@@ -30,7 +30,7 @@ BORDER = "#383835"
 TEXT = "#f3f2ed"
 MUTED = "#99978f"
 ACCENT = "#d97757"
-APP_VERSION = "0.4.6"
+APP_VERSION = "0.5.0"
 GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
@@ -200,6 +200,7 @@ class MainWindow(QMainWindow):
         self.server_token = self.settings.value("server_token", "")
         self.model = self.settings.value("model", "qwen2.5-coder:1.5b")
         self.thinking_level = self.settings.value("thinking_level", "Medium")
+        self.agent_step_limit = int(self.settings.value("agent_step_limit", 24))
         self.project_path = self.settings.value("project_path", "")
         self.mode = self.settings.value("mode", "chat")
         self.worker = None
@@ -393,6 +394,12 @@ class MainWindow(QMainWindow):
         self.thinking_box.setToolTip("Choose how much planning and verification SCRAP should do")
         self.thinking_box.currentTextChanged.connect(self.save_thinking)
         controls.addWidget(self.thinking_box)
+        self.step_limit_box = QComboBox()
+        self.step_limit_box.addItems(["8", "16", "24", "32", "48", "64"])
+        self.step_limit_box.setCurrentText(str(self.agent_step_limit))
+        self.step_limit_box.setToolTip("Maximum agent iterations for each Code mode task")
+        self.step_limit_box.currentTextChanged.connect(self.save_agent_step_limit)
+        controls.addWidget(self.step_limit_box)
         self.send_button = QPushButton("↑")
         self.send_button.setObjectName("sendButton")
         self.send_button.setFixedSize(38, 36)
@@ -671,6 +678,11 @@ class MainWindow(QMainWindow):
         self.thinking_level = level
         self.settings.setValue("thinking_level", level)
 
+    def save_agent_step_limit(self, value):
+        if value.isdigit():
+            self.agent_step_limit = max(1, min(64, int(value)))
+            self.settings.setValue("agent_step_limit", self.agent_step_limit)
+
     def save_model(self, model):
         if model.strip():
             self.model = model.strip()
@@ -729,7 +741,8 @@ class MainWindow(QMainWindow):
             self.append_system_notice("Inspecting your selected project and preparing a working copy…")
             self.worker = LocalAgentWorker(
                 self.server_url, self.server_token, self.model,
-                self.project_path, prompt, conversation.get("code_history", []), self.thinking_level
+                self.project_path, prompt, conversation.get("code_history", []),
+                self.thinking_level, self.agent_step_limit
             )
             self.worker.activity.connect(self.update_activity)
             self.worker.approval_requested.connect(self.approve_command)
@@ -761,7 +774,10 @@ class MainWindow(QMainWindow):
         self.finish_request()
 
     def update_activity(self, message):
-        self.append_system_notice("↳ " + message)
+        self.activity_label.setText("✳  " + message)
+        self.activity_label.show()
+        if not self.shimmer_timer.isActive():
+            self.shimmer_timer.start()
 
     def approve_command(self, details, approval):
         ready, answer, permission_type = approval
@@ -830,6 +846,7 @@ class MainWindow(QMainWindow):
         self.request_busy = busy
         self.send_button.setEnabled(not busy)
         self.thinking_box.setEnabled(not busy)
+        self.step_limit_box.setEnabled(not busy)
         self.send_button.setText("…" if busy else "↑")
         self.prompt.setEnabled(not busy)
         self.model_box.setEnabled(not busy)
