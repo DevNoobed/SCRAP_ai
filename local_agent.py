@@ -1,0 +1,226 @@
+import difflib
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+
+import requests
+from PySide6.QtCore import QThread, Signal
+
+
+IGNORED = {
+    ".git", ".venv", "venv", "node_modules", "__pycache__", ".idea",
+    ".vs", "dist", "build", "target", "bin", "obj", ".scrap-backups"
+}
+MAX_FILE_BYTES = 500_000
+
+
+def tool_definitions():
+    return [
+        {"type": "function", "function": {"name": "list_files", "description": "List project files in the selected local project. Paths are relative.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": []}}},
+        {"type": "function", "function": {"name": "read_file", "description": "Read a text file from the local project. Use a relative path.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
+        {"type": "function", "function": {"name": "write_file", "description": "Create or update a file in the local project. Provide complete file contents and a relative path.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}}},
+        {"type": "function", "function": {"name": "run_command", "description": "Run a project command such as tests, build, or install dependencies. Every command requires the user's approval. The working directory is the staged project copy.", "parameters": {"type": "object", "properties": {"command": {"type": "string"}, "reason": {"type": "string"}}, "required": ["command"]}}},
+    ]
+
+
+def safe_path(root: Path, relative: str) -> Path:
+    target = (root / relative).resolve()
+    if target != root and root not in target.parents:
+        raise ValueError("That path is outside the selected project")
+    return target
+
+
+def visible_entries(folder: Path):
+    return [p for p in sorted(folder.iterdir(), key=lambda item: (item.is_file(), item.name.lower()))
+            if p.name not in IGNORED and not p.name.startswith(".scrap-")]
+
+
+class LocalAgentWorker(QThread):
+    completed = Signal(dict)
+    failed = Signal(str)
+    activity = Signal(str)
+    approval_requested = Signal(str, object)
+
+    def __init__(self, server_url, token, model, project_path, prompt, history=None):
+        super().__init__()
+        self.server_url = server_url.rstrip("/")
+        self.token = token
+        self.model = model
+        self.project_path = Path(project_path).resolve()
+        self.prompt = prompt
+        self.history = history or []
+
+    def request_approval(self, command, reason):
+        answer = {"approved": False}
+        ready = threading.Event()
+        self.approval_requested.emit(
+            f"{reason or 'SCRAP wants to run a command.'}\n\n{command}",
+            (ready, answer)
+        )
+        ready.wait()
+        return answer["approved"]
+
+    def run(self):
+        stage = None
+        try:
+            if not self.project_path.is_dir():
+                raise RuntimeError("Choose an existing project folder first.")
+
+            stage = Path(tempfile.mkdtemp(prefix="scrap-project-")) / "workspace"
+            shutil.copytree(
+                self.project_path, stage,
+                ignore=shutil.ignore_patterns(*IGNORED, ".scrap-*"),
+                symlinks=True
+            )
+            self.activity.emit("Created an isolated working copy of your project")
+
+            headers = {"X-SCRAP-Token": self.token} if self.token else {}
+            messages = [{
+                "role": "system",
+                "content": (
+                    "You are SCRAP, a coding agent working on a COPY of the user's local project. "
+                    "Inspect files before editing. Use list_files and read_file, then write_file for real changes. "
+                    "Use run_command to test, build, or install dependencies when useful; every command will be "
+                    "shown to the user for approval. The current directory is an isolated staged project copy. "
+                    "Do not claim a command ran unless its tool result confirms it. Never invent tool results. "
+                    "Stay inside the project. Make focused changes, run relevant checks when approved, and "
+                    "summarize the result. The user will review all file changes before they are applied."
+                )
+            }]
+            messages.extend(self.history[-16:])
+            messages.append({"role": "user", "content": self.prompt})
+            activity = []
+            for _ in range(16):
+                response = requests.post(
+                    f"{self.server_url}/v1/ollama/chat",
+                    json={
+                        "model": self.model,
+                        "messages": messages,
+                        "tools": tool_definitions(),
+                        "stream": False,
+                        "options": {"temperature": 0.15},
+                    },
+                    headers=headers,
+                    timeout=(10, 600),
+                )
+                response.raise_for_status()
+                message = response.json().get("message", {})
+                calls = message.get("tool_calls") or []
+                if not calls:
+                    reply = message.get("content", "") or "The model returned an empty response."
+                    changes = self.collect_changes(stage)
+                    self.completed.emit({
+                        "reply": reply, "history": messages[1:] + [{"role": "assistant", "content": reply}],
+                        "changes": changes, "stage": str(stage),
+                        "project": str(self.project_path), "activity": activity,
+                    })
+                    return
+
+                messages.append(message)
+                for call in calls:
+                    function = call.get("function") or {}
+                    name = function.get("name", "")
+                    args = function.get("arguments", {})
+                    if isinstance(args, str):
+                        args = json.loads(args)
+                    if not isinstance(args, dict):
+                        result = {"error": "Tool arguments must be an object"}
+                    else:
+                        label = {
+                            "list_files": f"Inspecting {args.get('path', '.')}",
+                            "read_file": f"Reading {args.get('path', 'file')}",
+                            "write_file": f"Editing {args.get('path', 'file')}",
+                            "run_command": f"Requesting approval to run: {args.get('command', 'command')}",
+                        }.get(name, f"Unknown tool: {name}")
+                        self.activity.emit(label)
+                        activity.append(label)
+                        result = self.execute_local_tool(stage, name, args)
+                    messages.append({
+                        "role": "tool", "tool_name": name,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    })
+
+            changes = self.collect_changes(stage)
+            self.completed.emit({
+                "reply": "I reached the action limit. You can review the work completed so far.",
+                "history": messages[1:], "changes": changes, "stage": str(stage),
+                "project": str(self.project_path), "activity": activity,
+            })
+        except Exception as error:
+            if stage:
+                shutil.rmtree(stage.parent, ignore_errors=True)
+            self.failed.emit(str(error))
+
+    def execute_local_tool(self, root, name, args):
+        try:
+            if name == "list_files":
+                folder = safe_path(root, args.get("path", "."))
+                if not folder.is_dir():
+                    return {"error": "Folder does not exist"}
+                return {"path": str(folder.relative_to(root)), "entries": [
+                    {"name": p.name, "type": "file" if p.is_file() else "folder"}
+                    for p in visible_entries(folder)[:250]
+                ]}
+            if name == "read_file":
+                path = safe_path(root, args["path"])
+                if not path.is_file():
+                    return {"error": "File does not exist"}
+                if path.stat().st_size > MAX_FILE_BYTES:
+                    return {"error": "File exceeds the 500 KB read limit"}
+                return {"path": args["path"], "content": path.read_text(encoding="utf-8")}
+            if name == "write_file":
+                path = safe_path(root, args["path"])
+                content = args["content"]
+                if len(content.encode("utf-8")) > MAX_FILE_BYTES:
+                    return {"error": "File exceeds the 500 KB write limit"}
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+                return {"success": True, "path": args["path"]}
+            if name == "run_command":
+                command = args["command"]
+                if not isinstance(command, str) or not command.strip():
+                    return {"error": "Command is empty"}
+                if not self.request_approval(command, args.get("reason", "")):
+                    return {"approved": False, "message": "The user denied this command. Do not retry it."}
+                completed = subprocess.run(
+                    command, cwd=root, shell=True, capture_output=True,
+                    text=True, errors="replace", timeout=180
+                )
+                return {
+                    "approved": True, "returncode": completed.returncode,
+                    "stdout": completed.stdout[-12000:],
+                    "stderr": completed.stderr[-12000:],
+                }
+            return {"error": f"Unknown tool: {name}"}
+        except subprocess.TimeoutExpired:
+            return {"error": "Command timed out after 180 seconds"}
+        except Exception as error:
+            return {"error": str(error)}
+
+    def collect_changes(self, stage):
+        changes = []
+        for staged_file in stage.rglob("*"):
+            if not staged_file.is_file() or staged_file.is_symlink() or any(
+                part in IGNORED for part in staged_file.relative_to(stage).parts
+            ):
+                continue
+            relative = staged_file.relative_to(stage)
+            original = self.project_path / relative
+            try:
+                new_text = staged_file.read_text(encoding="utf-8")
+                old_text = original.read_text(encoding="utf-8") if original.is_file() else ""
+                if old_text == new_text:
+                    continue
+                diff = "".join(difflib.unified_diff(
+                    old_text.splitlines(True), new_text.splitlines(True),
+                    fromfile=f"original/{relative}", tofile=f"proposed/{relative}"
+                ))
+                if not diff:
+                    diff = f"New or binary file: {relative}"
+                changes.append({"path": str(relative), "diff": diff, "staged": str(staged_file)})
+            except (UnicodeDecodeError, OSError):
+                changes.append({"path": str(relative), "diff": f"Binary or unreadable file: {relative}", "staged": str(staged_file)})
+        return changes
