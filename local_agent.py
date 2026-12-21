@@ -16,6 +16,7 @@ IGNORED = {
     ".vs", "dist", "build", "target", "bin", "obj", ".scrap-backups"
 }
 MAX_FILE_BYTES = 500_000
+ALLOWED_TOOL_NAMES = {"list_files", "read_file", "write_file", "run_command"}
 
 
 def tool_definitions():
@@ -172,6 +173,11 @@ class LocalAgentWorker(QThread):
                     "For requests like 'read the project', 'what is this project?', or 'explain this codebase', "
                     "inspect the supplied context and use list_files/read_file on relevant source files before answering. "
                     "For coding tasks, inspect the relevant files first and use write_file for real changes. "
+                    "IMPORTANT TOOL RULE: You may ONLY call these exact tools: list_files, read_file, write_file, run_command. "
+                    "Never invent, rename, combine, or request any other tool (for example create_checklist_website). "
+                    "Use the exact argument names from the tool schemas. To create a website or any other project, "
+                    "use write_file to create its files, then run_command only if a test/build is useful. "
+                    "If you can do the task with the available tools, do it; otherwise explain the limitation. "
                     "Use run_command to test, build, or install dependencies when useful; every command will be "
                     "shown to the user for approval. The current directory is an isolated staged project copy. "
                     "Do not claim a command ran unless its tool result confirms it. Never invent tool results. "
@@ -208,11 +214,25 @@ class LocalAgentWorker(QThread):
                 if not calls:
                     recovered_call = recover_text_tool_call(message.get("content", ""))
                     if recovered_call:
+                        recovered_name = recovered_call["function"]["name"]
+                        if recovered_name not in ALLOWED_TOOL_NAMES:
+                            reply = (
+                                f"The model tried to use an unsupported tool: {recovered_name}. "
+                                "SCRAP only supports list_files, read_file, write_file, and run_command. "
+                                "I stopped that request instead of pretending the tool exists. "
+                                "Try again; the model should create project files using write_file."
+                            )
+                            self.activity.emit(f"Blocked unsupported tool request: {recovered_name}")
+                            changes = self.collect_changes(stage)
+                            self.completed.emit({
+                                "reply": reply, "history": messages[1:] + [{"role": "assistant", "content": reply}],
+                                "changes": changes, "stage": str(stage),
+                                "project": str(self.project_path), "activity": activity,
+                            })
+                            return
                         calls = [recovered_call]
                         message["tool_calls"] = calls
-                        self.activity.emit(
-                            f"Recovered a JSON-style tool request: {recovered_call['function']['name']}"
-                        )
+                        self.activity.emit(f"Recovered a JSON-style tool request: {recovered_name}")
                 if not calls:
                     reply = message.get("content", "") or "The model returned an empty response."
                     changes = self.collect_changes(stage)
@@ -230,8 +250,16 @@ class LocalAgentWorker(QThread):
                     name = function.get("name", "")
                     args = function.get("arguments", {})
                     if isinstance(args, str):
-                        args = json.loads(args)
-                    if not isinstance(args, dict):
+                        try:
+                            args = json.loads(args)
+                        except json.JSONDecodeError:
+                            args = None
+                    if name not in ALLOWED_TOOL_NAMES:
+                        result = {"error": f"Unsupported tool: {name}. Available tools: {', '.join(sorted(ALLOWED_TOOL_NAMES))}"}
+                        label = f"Blocked unsupported tool request: {name}"
+                        self.activity.emit(label)
+                        activity.append(label)
+                    elif not isinstance(args, dict):
                         result = {"error": "Tool arguments must be an object"}
                     else:
                         label = {
