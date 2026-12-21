@@ -1,0 +1,53 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build application
+        run: pyinstaller --noconfirm --clean --windowed --name SCRAP app.py
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer
+        shell: cmd
+        run: |
+          ISCC.exe installer.iss
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0
+          name: SCRAP v0.1.0
+          body: |
+            First SCRAP Windows preview.
+
+            **Requires Ollama** installed separately. After installing Ollama, run:
+            `ollama pull qwen2.5-coder:1.5b`
+
+            This preview can inspect and edit files in a selected workspace. It asks before running terminal commands.
+          files: dist/SCRAP-Setup-0.1.0.exe
+          overwrite_files: true
+          fail_on_unmatched_files: true
