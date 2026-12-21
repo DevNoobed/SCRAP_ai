@@ -138,7 +138,8 @@ class LocalAgentWorker(QThread):
             messages.extend(self.history[-16:])
             messages.append({"role": "user", "content": self.prompt})
             activity = []
-            for _ in range(16):
+            for step in range(16):
+                self.activity.emit(f"Thinking with {self.model} · agent step {step + 1}/16")
                 response = requests.post(
                     f"{self.server_url}/v1/ollama/chat",
                     json={
