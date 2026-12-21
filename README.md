@@ -1,31 +1,77 @@
-# SCRAP Desktop
+# SCRAP
 
-Current desktop version: **0.2.2**.
+**A local-first AI coding agent.** The desktop app connects to a server you run yourself. The server uses [Ollama](https://ollama.com/) to run open-weight models locally. No paid API key or SCRAP-hosted account is required.
 
-The Windows desktop client for SCRAP. It connects to your Ubuntu SCRAP Server; the AI model and agent tools run on the server, not on this PC.
+## Quick start
 
-## Server
+### 1. Set up the AI server
 
-Default address: `http://192.168.0.147:8000`
+Requirements: Linux, macOS, or Windows, Python 3.11+, and [Ollama](https://ollama.com/download).
 
-Install and start the server by following [server/README.md](server/README.md) on the Ubuntu machine. Configure the matching access token in **Server settings** inside the desktop app.
+Install Ollama, then pull a coding model:
 
-## Windows requirements
+```bash
+ollama pull qwen2.5-coder:1.5b
+```
 
-- Windows 10/11, 64-bit
-- Reachable SCRAP Server on your local network
+Clone this repository and install the server:
 
-You do not need Python, Ollama, or a model installed on Windows when using the packaged installer.
+```bash
+git clone https://github.com/DevNoobed/SCRAP_ai.git
+cd SCRAP_ai/server
+python -m venv .venv
+```
 
-## First use
+Activate the environment:
 
-1. Install SCRAP using the Windows setup file from GitHub Releases.
-2. Start the SCRAP Server on Ubuntu.
-3. Open SCRAP Desktop and choose **Server settings**.
-4. Confirm the address `http://192.168.0.147:8000` and enter the server token configured in the server's `.env`.
-5. Select a server workspace name (default: `default`).
-6. Ask SCRAP to inspect or edit files inside that server workspace.
+- Linux/macOS: `source .venv/bin/activate`
+- Windows PowerShell: `.venv\Scripts\Activate.ps1`
 
-## Preview limitations
+Then install and start:
 
-This is an early preview. Projects must currently exist on the Ubuntu server inside its configured workspace root. File tools are enabled; terminal execution, streaming tokens, persistent sessions and diff review are still being developed.
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+On Windows, copy `.env.example` to `.env` manually if `cp` is unavailable. Open `http://127.0.0.1:8000/v1/health` to check the server.
+
+### 2. Install the desktop app
+
+Download the latest **SCRAP-Setup-*.exe** from [GitHub Releases](https://github.com/DevNoobed/SCRAP_ai/releases). Python and Ollama are only needed on the computer running the AI server.
+
+To run the desktop app from source:
+
+```bash
+pip install -r requirements.txt
+python app.py
+```
+
+### 3. Connect the desktop app
+
+1. Open SCRAP Desktop and choose **Server settings**.
+2. On the same computer, use `http://localhost:8000`.
+3. If the server is on another computer on your private network, use `http://SERVER-LAN-IP:8000` and start the server with `--host 0.0.0.0`.
+4. Enter the matching access token if you configured one.
+5. Choose a workspace name and describe your task.
+
+## Projects and workspaces
+
+The server can only access folders inside its configured workspace root. By default, projects live in `server/workspaces`. Put a project folder there and enter its folder name in SCRAP's Workspace field. SCRAP does not currently browse arbitrary folders on the desktop PC.
+
+## Models
+
+The default model is `qwen2.5-coder:1.5b`. It is small enough for modest hardware, but may struggle with complex tasks. Larger coding models can perform better and require more RAM. Pull another model through Ollama and select its exact name in SCRAP.
+
+## Privacy and security
+
+- Inference and project files stay on the computer running Ollama and the SCRAP server.
+- The desktop checks GitHub Releases for app updates.
+- Set a long random `SCRAP_API_TOKEN` before allowing other devices to connect.
+- Keep the server on a trusted private network. Do not port-forward it or expose it directly to the public internet.
+- Back up important projects before letting an AI agent edit them.
+
+## Current limitations
+
+This is an early preview. SCRAP can list, read, and write files in its server workspace, and the desktop displays live planning/tool activity. Terminal execution, approval prompts, diff review/rollback, and MCP integrations are not implemented yet.
