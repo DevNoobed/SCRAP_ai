@@ -83,7 +83,7 @@ class LocalAgentWorker(QThread):
     activity = Signal(str)
     approval_requested = Signal(str, object)
 
-    def __init__(self, server_url, token, model, project_path, prompt, history=None):
+    def __init__(self, server_url, token, model, project_path, prompt, history=None, thinking_level="Medium"):
         super().__init__()
         self.server_url = server_url.rstrip("/")
         self.token = token
@@ -91,16 +91,21 @@ class LocalAgentWorker(QThread):
         self.project_path = Path(project_path).resolve()
         self.prompt = prompt
         self.history = history or []
+        self.thinking_level = thinking_level
+        self.allowed_file_reads = False
+        self.allowed_file_writes = False
 
-    def request_approval(self, command, reason):
-        answer = {"approved": False}
+    def request_approval(self, details, permission_type):
+        answer = {"choice": "deny"}
         ready = threading.Event()
-        self.approval_requested.emit(
-            f"{reason or 'SCRAP wants to run a command.'}\n\n{command}",
-            (ready, answer)
-        )
+        self.approval_requested.emit(details, (ready, answer, permission_type))
         ready.wait()
-        return answer["approved"]
+        choice = answer.get("choice", "deny")
+        if permission_type == "read" and choice == "always":
+            self.allowed_file_reads = True
+        if permission_type == "write" and choice == "always":
+            self.allowed_file_writes = True
+        return choice in ("once", "always")
 
     def run(self):
         stage = None
@@ -131,7 +136,11 @@ class LocalAgentWorker(QThread):
                     "shown to the user for approval. The current directory is an isolated staged project copy. "
                     "Do not claim a command ran unless its tool result confirms it. Never invent tool results. "
                     "Stay inside the project. Make focused changes, run relevant checks when approved, and "
-                    "summarize the result. The user will review all file changes before they are applied.\n\n"
+                    "summarize the result. The user will review all file changes before they are applied. "
+                    f"Thinking level: {self.thinking_level}. "
+                    "Low means concise planning and focused edits; Medium means inspect dependencies and verify "
+                    "the main change; High means broader planning, inspect related files, consider edge cases, "
+                    "and run additional checks when approved. Do not pad the response with hidden reasoning.\n\n"
                     + snapshot
                 )
             }]
@@ -211,6 +220,11 @@ class LocalAgentWorker(QThread):
                     for p in visible_entries(folder)[:250]
                 ]}
             if name == "read_file":
+                if not self.allowed_file_reads and not self.request_approval(
+                    f"SCRAP wants to read this project file:\n{args['path']}\n\nReading lets the model inspect its contents.",
+                    "read"
+                ):
+                    return {"approved": False, "message": "The user denied file access. Do not retry."}
                 path = safe_path(root, args["path"])
                 if not path.is_file():
                     return {"error": "File does not exist"}
@@ -218,6 +232,11 @@ class LocalAgentWorker(QThread):
                     return {"error": "File exceeds the 500 KB read limit"}
                 return {"path": args["path"], "content": path.read_text(encoding="utf-8")}
             if name == "write_file":
+                if not self.allowed_file_writes and not self.request_approval(
+                    f"SCRAP wants permission to edit this project file:\n{args['path']}\n\nEdits are made in a temporary copy and shown for review before applying.",
+                    "write"
+                ):
+                    return {"approved": False, "message": "The user denied file editing. Do not retry."}
                 path = safe_path(root, args["path"])
                 content = args["content"]
                 if len(content.encode("utf-8")) > MAX_FILE_BYTES:
@@ -229,7 +248,10 @@ class LocalAgentWorker(QThread):
                 command = args["command"]
                 if not isinstance(command, str) or not command.strip():
                     return {"error": "Command is empty"}
-                if not self.request_approval(command, args.get("reason", "")):
+                if not self.request_approval(
+                    f"{args.get('reason') or 'SCRAP wants to run a command.'}\n\n{command}",
+                    "command"
+                ):
                     return {"approved": False, "message": "The user denied this command. Do not retry it."}
                 completed = subprocess.run(
                     command, cwd=root, shell=True, capture_output=True,
