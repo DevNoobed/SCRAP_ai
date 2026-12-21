@@ -1,4 +1,0 @@
-# Core dependencies. setup.sh installs the CPU-only PyTorch wheel first
-# (much smaller download), then this file finds it already satisfied.
-torch>=2.1
-numpy>=1.24
