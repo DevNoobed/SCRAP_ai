@@ -236,7 +236,7 @@ class MainWindow(QMainWindow):
         new_task.clicked.connect(self.new_chat)
         side.addWidget(new_task)
 
-        side.addWidget(self.section("WORKSPACE"))
+        side.addWidget(self.section("PROJECT"))
         self.workspace_input = QLineEdit(self.project_path)
         self.workspace_input.setReadOnly(True)
         self.workspace_input.setPlaceholderText("No project selected")
@@ -287,7 +287,7 @@ class MainWindow(QMainWindow):
         self.heading.setStyleSheet("font-size:14px;font-weight:600")
         top_row.addWidget(self.heading)
         top_row.addStretch()
-        self.server_badge = QLabel("LOCAL SERVER")
+        self.server_badge = QLabel("AI SERVER")
         self.server_badge.setStyleSheet(
             f"color:{MUTED};font-size:10px;letter-spacing:1px"
         )
@@ -367,9 +367,9 @@ class MainWindow(QMainWindow):
             'What are we building?</h1>'
             f'<p style="color:{MUTED};font-size:14px;line-height:1.7">'
             'Describe a feature, ask for a bug fix, or let SCRAP work through your project. '
-            'It can inspect and edit files directly inside the selected server workspace.</p>'
+            'It works in a temporary copy of your selected PC project and shows you the changes before applying them.</p>'
             f'<p style="color:{MUTED};font-size:12px;margin-top:24px">'
-            'Your Windows app is the interface. Your Ubuntu server runs the agent.</p></div>'
+            'The AI model runs on your configured server. Your project files stay on this PC.</p></div>'
         )
 
     def check_for_updates(self):
