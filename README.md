@@ -53,8 +53,16 @@ To run from source:
 1. Open SCRAP Desktop.
 2. Open Server settings and enter your AI server address (same PC: http://localhost:8000; another computer: http://SERVER-LAN-IP:8000).
 3. Enter the same SCRAP_API_TOKEN configured on the server.
-4. Click Choose project… and select a folder on your Windows PC.
-5. Describe what you want SCRAP to build or change.
+4. Use the model picker beside Send to choose any model installed in Ollama.
+5. Choose Chat for normal questions and conversations. Chat mode does not need a project folder.
+6. Choose Code, select a project folder, and describe what you want SCRAP to inspect, build, or change.
+
+## Chat, Code, and conversation history
+
+- Chat mode is a normal assistant conversation. It does not access local project files.
+- Code mode uses the selected local project, project-aware context, file tools, and approved terminal commands.
+- Conversation history is stored locally in the desktop app's application-data folder. Chat and Code keep separate model context within each conversation.
+- The model picker shows the models currently installed on the connected Ollama server. To add one, run `ollama pull MODEL_NAME` on that server, then reconnect or restart SCRAP.
 
 ## Review and command approvals
 
