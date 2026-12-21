@@ -20,7 +20,7 @@ TEXT = "#eeeeef"
 MUTED = "#92929c"
 ACCENT = "#b8a2ff"
 
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.2.2"
 GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
@@ -166,11 +166,11 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
 
         sidebar = QFrame()
-        sidebar.setFixedWidth(250)
+        sidebar.setFixedWidth(258)
         sidebar.setStyleSheet(f"background:{PANEL};border-right:1px solid {BORDER}")
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(16, 18, 16, 16)
-        side.setSpacing(12)
+        side.setContentsMargins(18, 20, 18, 18)
+        side.setSpacing(10)
 
         brand = QHBoxLayout()
         mark = QLabel("S")
@@ -185,6 +185,7 @@ class MainWindow(QMainWindow):
         side.addLayout(brand)
 
         new_task = QPushButton("+   New task")
+        new_task.setMinimumHeight(40)
         new_task.clicked.connect(self.new_chat)
         side.addWidget(new_task)
         side.addWidget(self.section("SERVER WORKSPACE"))
@@ -215,7 +216,7 @@ class MainWindow(QMainWindow):
         settings_button = QPushButton("⚙   Server settings")
         settings_button.clicked.connect(self.open_settings)
         side.addWidget(settings_button)
-        layout.addWidget(side)
+        layout.addWidget(sidebar)
 
         main = QWidget()
         main.setStyleSheet(f"background:{BG};color:{TEXT}")
@@ -246,7 +247,7 @@ class MainWindow(QMainWindow):
         composer_layout = QVBoxLayout(composer)
         composer_layout.setContentsMargins(24, 10, 24, 22)
         self.prompt = QTextEdit()
-        self.prompt.setFixedHeight(94)
+        self.prompt.setFixedHeight(112)
         self.prompt.setPlaceholderText("Ask SCRAP to build, debug, or explain something…")
         self.prompt.setStyleSheet(f"background:{PANEL};border:1px solid {BORDER};border-radius:11px;padding:12px;font-size:14px")
         self.prompt.installEventFilter(self)
@@ -256,6 +257,7 @@ class MainWindow(QMainWindow):
         row.addWidget(hint)
         row.addStretch()
         self.send_button = QPushButton("Run task  ↗")
+        self.send_button.setMinimumHeight(38)
         self.send_button.clicked.connect(self.send)
         row.addWidget(self.send_button)
         composer_layout.addWidget(self.prompt)
@@ -264,12 +266,53 @@ class MainWindow(QMainWindow):
         layout.addWidget(main, 1)
 
         self.setStyleSheet(f"""
-            QMainWindow{{background:{BG}}}
-            QPushButton{{background:{ALT};color:{TEXT};border:1px solid {BORDER};border-radius:7px;padding:9px 12px;text-align:left}}
-            QPushButton:hover{{background:#2a2931;border-color:#55505f}}
-            QPushButton:disabled{{color:#666}}
-            QComboBox{{background:{ALT};color:{TEXT};border:1px solid {BORDER};border-radius:7px;padding:8px}}
-            QLineEdit{{color:{TEXT}}}
+            QMainWindow, QWidget {{ background: {BG}; color: {TEXT}; }}
+            QFrame {{ border: 0; }}
+            QPushButton {{
+                background: {ALT};
+                color: {TEXT};
+                border: 1px solid {BORDER};
+                border-radius: 8px;
+                padding: 10px 13px;
+                text-align: left;
+                font-size: 12px;
+            }}
+            QPushButton:hover {{ background: #292832; border-color: #514b61; }}
+            QPushButton:pressed {{ background: #302d3a; }}
+            QPushButton:disabled {{ color: #666; background: #1b1b20; }}
+            QComboBox, QLineEdit {{
+                background: {ALT};
+                color: {TEXT};
+                border: 1px solid {BORDER};
+                border-radius: 8px;
+                padding: 9px 10px;
+                selection-background-color: {ACCENT};
+            }}
+            QComboBox:focus, QLineEdit:focus, QTextEdit:focus {{
+                border: 1px solid #75669b;
+            }}
+            QTextEdit {{
+                color: {TEXT};
+                selection-background-color: #51466c;
+            }}
+            QListWidget {{
+                background: transparent;
+                border: 0;
+                outline: 0;
+            }}
+            QScrollBar:vertical {{
+                background: transparent;
+                width: 8px;
+                margin: 2px;
+            }}
+            QScrollBar::handle:vertical {{
+                background: #393841;
+                border-radius: 4px;
+                min-height: 28px;
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0;
+            }}
         """)
 
     def check_for_updates(self):
