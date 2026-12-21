@@ -209,6 +209,7 @@ class LocalAgentWorker(QThread):
                     recovered_call = recover_text_tool_call(message.get("content", ""))
                     if recovered_call:
                         calls = [recovered_call]
+                        message["tool_calls"] = calls
                         self.activity.emit(
                             f"Recovered a JSON-style tool request: {recovered_call['function']['name']}"
                         )
