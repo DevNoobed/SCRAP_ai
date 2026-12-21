@@ -196,6 +196,10 @@ class MainWindow(QMainWindow):
         self.busy_timer = QTimer(self)
         self.busy_timer.setInterval(1000)
         self.busy_timer.timeout.connect(self.update_busy_status)
+        self.shimmer_timer = QTimer(self)
+        self.shimmer_timer.setInterval(520)
+        self.shimmer_phase = False
+        self.shimmer_timer.timeout.connect(self.animate_activity)
         self.update_worker = None
         self.download_worker = None
         self.conversations = {}
@@ -328,6 +332,11 @@ class MainWindow(QMainWindow):
         composer_layout = QVBoxLayout(composer_shell)
         composer_layout.setContentsMargins(30, 8, 30, 20)
         composer_layout.setSpacing(8)
+        self.activity_label = QLabel("")
+        self.activity_label.setAlignment(Qt.AlignCenter)
+        self.activity_label.setStyleSheet(f"color:{MUTED};font-size:11px;padding:3px")
+        self.activity_label.hide()
+        composer_layout.addWidget(self.activity_label)
 
         self.composer = QFrame()
         self.composer.setObjectName("composer")
@@ -659,7 +668,15 @@ class MainWindow(QMainWindow):
                 self.save_conversations()
 
     def append_system_notice(self, message):
-        self.append_message("SCRAP", message)
+        self.activity_label.setText("✳  " + message)
+        self.activity_label.show()
+        if not self.shimmer_timer.isActive():
+            self.shimmer_timer.start()
+
+    def animate_activity(self):
+        self.shimmer_phase = not self.shimmer_phase
+        color = "#c8a99d" if self.shimmer_phase else MUTED
+        self.activity_label.setStyleSheet(f"color:{color};font-size:11px;padding:3px")
 
     def eventFilter(self, obj, event):
         if obj is self.prompt and event.type() == QEvent.Type.KeyPress:
@@ -732,13 +749,36 @@ class MainWindow(QMainWindow):
         self.append_system_notice("↳ " + message)
 
     def approve_command(self, details, approval):
-        ready, answer = approval
-        choice = QMessageBox.question(
-            self, "SCRAP wants to run a command",
-            details + "\n\nThis runs with your Windows account permissions. It is not a full sandbox. Only approve commands you understand.",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
-        )
-        answer["approved"] = choice == QMessageBox.Yes
+        ready, answer, permission_type = approval
+        dialog = QMessageBox(self)
+        if permission_type == "read":
+            dialog.setWindowTitle("SCRAP · File access")
+            dialog.setText(details)
+            dialog.setInformativeText("Allowing always applies to this session only.")
+            once = dialog.addButton("Allow once", QMessageBox.AcceptRole)
+            always = dialog.addButton("Allow always", QMessageBox.AcceptRole)
+            dialog.addButton("Deny", QMessageBox.RejectRole)
+            dialog.exec()
+            clicked = dialog.clickedButton()
+            answer["choice"] = "once" if clicked == once else "always" if clicked == always else "deny"
+        elif permission_type == "write":
+            dialog.setWindowTitle("SCRAP · Edit permission")
+            dialog.setText(details)
+            dialog.setInformativeText("Your original files are not changed until you review and apply the proposed changes.")
+            once = dialog.addButton("Allow once", QMessageBox.AcceptRole)
+            always = dialog.addButton("Allow always", QMessageBox.AcceptRole)
+            dialog.addButton("Deny", QMessageBox.RejectRole)
+            dialog.exec()
+            clicked = dialog.clickedButton()
+            answer["choice"] = "once" if clicked == once else "always" if clicked == always else "deny"
+        else:
+            dialog.setWindowTitle("SCRAP · Command approval")
+            dialog.setText(details)
+            dialog.setInformativeText("This runs with your Windows account permissions. It is not a full sandbox. Only approve commands you understand.")
+            once = dialog.addButton("Allow once", QMessageBox.AcceptRole)
+            dialog.addButton("Deny", QMessageBox.RejectRole)
+            dialog.exec()
+            answer["choice"] = "once" if dialog.clickedButton() == once else "deny"
         ready.set()
 
     def code_finished(self, result):
@@ -787,10 +827,14 @@ class MainWindow(QMainWindow):
         if busy:
             self.request_started_at = time.monotonic()
             self.busy_label.setText("SCRAP is thinking · 0s")
+            self.append_system_notice("Thinking through your request…")
             self.busy_timer.start()
         else:
             self.busy_timer.stop()
             self.busy_label.clear()
+            self.activity_label.clear()
+            self.activity_label.hide()
+            self.shimmer_timer.stop()
 
     def update_busy_status(self):
         if not self.request_busy:
