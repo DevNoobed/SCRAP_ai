@@ -60,20 +60,20 @@ def project_snapshot(root: Path):
         path = root / name
         if path.is_file() and path.stat().st_size <= 12000:
             try:
-                important.append(f"--- {name} ---\\n{path.read_text(encoding='utf-8')[:12000]}")
+                important.append(f"--- {name} ---\n{path.read_text(encoding='utf-8')[:12000]}")
             except (OSError, UnicodeDecodeError):
                 pass
         if sum(len(item) for item in important) >= 24000:
             break
 
-    tree = "\\n".join(files) if files else "(No visible files found)"
-    docs = "\\n\\n".join(important) if important else "(No common project overview/config files found)"
+    tree = "\n".join(files) if files else "(No visible files found)"
+    docs = "\n\n".join(important) if important else "(No common project overview/config files found)"
     return (
-        f"Selected project folder: {root.name}\\n"
-        f"Absolute local folder: {root}\\n"
-        f"Visible project file count (up to 300 shown): {len(files)}\\n"
-        f"Project file tree:\\n{tree}\\n\\n"
-        f"Project overview and configuration excerpts:\\n{docs}"
+        f"Selected project folder: {root.name}\n"
+        f"Absolute local folder: {root}\n"
+        f"Visible project file count (up to 300 shown): {len(files)}\n"
+        f"Project file tree:\n{tree}\n\n"
+        f"Project overview and configuration excerpts:\n{docs}"
     )
 
 
@@ -131,7 +131,7 @@ class LocalAgentWorker(QThread):
                     "shown to the user for approval. The current directory is an isolated staged project copy. "
                     "Do not claim a command ran unless its tool result confirms it. Never invent tool results. "
                     "Stay inside the project. Make focused changes, run relevant checks when approved, and "
-                    "summarize the result. The user will review all file changes before they are applied.\\n\\n"
+                    "summarize the result. The user will review all file changes before they are applied.\n\n"
                     + snapshot
                 )
             }]
