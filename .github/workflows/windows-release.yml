@@ -53,8 +53,8 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: SCRAP ${{ github.ref_name }}
+          tag_name: v${{ steps.version.outputs.version }}
+          name: SCRAP v${{ steps.version.outputs.version }}
           body: |
             SCRAP desktop client. The app checks GitHub Releases automatically and can install updates.
 
