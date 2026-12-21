@@ -455,9 +455,6 @@ class MainWindow(QMainWindow):
         self.worker.start()
 
     def request_finished(self, result):
-        for item in result.get("activity", []):
-            self.update_activity(item)
-
         self.history = result.get("history", self.history)
         reply = result.get("reply", "The server returned an empty response.")
 
