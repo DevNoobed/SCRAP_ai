@@ -1,5 +1,7 @@
 # SCRAP Desktop
 
+Current desktop version: **0.2.2**.
+
 The Windows desktop client for SCRAP. It connects to your Ubuntu SCRAP Server; the AI model and agent tools run on the server, not on this PC.
 
 ## Server
