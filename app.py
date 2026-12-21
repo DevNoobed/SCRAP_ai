@@ -1,67 +1,62 @@
 import sys
 import os
 import re
+import html
+import json
+import uuid
 import tempfile
 import subprocess
 import requests
-import json
 import markdown
 import shutil
 from pathlib import Path
-from PySide6.QtCore import Qt, QEvent, QThread, Signal, QSettings, QTimer
+from datetime import datetime
+from PySide6.QtCore import Qt, QEvent, QThread, Signal, QSettings, QTimer, QStandardPaths
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
-    QPushButton, QTextEdit, QLineEdit, QListWidget, QFrame, QComboBox,
-    QDialog, QDialogButtonBox, QFormLayout, QMessageBox, QFileDialog
+    QPushButton, QTextEdit, QLineEdit, QListWidget, QListWidgetItem, QFrame,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QMessageBox,
+    QFileDialog, QSizePolicy
 )
 from local_agent import LocalAgentWorker
 
-BG = "#262624"
-SIDEBAR = "#1f1e1d"
-PANEL = "#30302e"
-ALT = "#34332f"
-BORDER = "#3d3d3a"
-TEXT = "#f5f4ef"
-MUTED = "#9c9a92"
+BG = "#20201f"
+SIDEBAR = "#191918"
+PANEL = "#292927"
+PANEL_HOVER = "#32322f"
+BORDER = "#383835"
+TEXT = "#f3f2ed"
+MUTED = "#99978f"
 ACCENT = "#d97757"
-
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 GITHUB_REPO = "DevNoobed/SCRAP_ai"
 
 
 def version_tuple(value):
-    numbers = re.findall(r"\d+", value)
-    return tuple(int(number) for number in numbers)
+    return tuple(int(part) for part in re.findall(r"\d+", value))
 
 
 class UpdateCheckWorker(QThread):
     update_available = Signal(str, str)
-    finished_check = Signal()
 
     def run(self):
         try:
             response = requests.get(
                 f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
-                headers={"Accept": "application/vnd.github+json"},
-                timeout=8
+                headers={"Accept": "application/vnd.github+json"}, timeout=8
             )
             response.raise_for_status()
             release = response.json()
             latest = release.get("tag_name", "").lstrip("v")
             if latest and version_tuple(latest) > version_tuple(APP_VERSION):
-                installer = next(
-                    (asset.get("browser_download_url") for asset in release.get("assets", [])
-                     if asset.get("name", "").lower().endswith(".exe")
-                     and asset.get("name", "").startswith("SCRAP-Setup-")),
-                    None
-                )
+                installer = next((item.get("browser_download_url") for item in release.get("assets", [])
+                                  if item.get("name", "").lower().endswith(".exe")
+                                  and item.get("name", "").startswith("SCRAP-Setup-")), None)
                 if installer:
                     self.update_available.emit(latest, installer)
         except Exception:
             pass
-        finally:
-            self.finished_check.emit()
 
 
 class UpdateDownloadWorker(QThread):
@@ -76,9 +71,7 @@ class UpdateDownloadWorker(QThread):
         try:
             response = requests.get(self.url, stream=True, timeout=60)
             response.raise_for_status()
-            handle = tempfile.NamedTemporaryFile(
-                prefix="SCRAP-update-", suffix=".exe", delete=False
-            )
+            handle = tempfile.NamedTemporaryFile(prefix="SCRAP-update-", suffix=".exe", delete=False)
             with handle:
                 for chunk in response.iter_content(chunk_size=1024 * 128):
                     if chunk:
@@ -86,6 +79,48 @@ class UpdateDownloadWorker(QThread):
             self.downloaded.emit(handle.name)
         except Exception as error:
             self.failed.emit(str(error))
+
+
+class ChatWorker(QThread):
+    completed = Signal(str, list)
+    failed = Signal(str)
+
+    def __init__(self, server_url, token, model, history, prompt):
+        super().__init__()
+        self.server_url = server_url.rstrip("/")
+        self.token = token
+        self.model = model
+        self.history = list(history)
+        self.prompt = prompt
+
+    def run(self):
+        try:
+            messages = [
+                {"role": "system", "content": (
+                    "You are SCRAP, a helpful general-purpose AI assistant. "
+                    "This is normal Chat mode, not a coding-agent task. "
+                    "Answer questions conversationally. Do not claim to inspect or edit local files. "
+                    "If the user wants project files changed, tell them to switch to Code mode."
+                )}
+            ]
+            messages.extend(self.history[-24:])
+            messages.append({"role": "user", "content": self.prompt})
+            headers = {"X-SCRAP-Token": self.token} if self.token else {}
+            response = requests.post(
+                f"{self.server_url}/v1/ollama/chat",
+                json={"model": self.model, "messages": messages, "stream": False,
+                      "options": {"temperature": 0.6}},
+                headers=headers, timeout=(10, 600)
+            )
+            response.raise_for_status()
+            message = response.json().get("message", {})
+            reply = message.get("content", "").strip()
+            if not reply:
+                raise RuntimeError("The model returned an empty response.")
+            self.completed.emit(reply, messages[1:] + [{"role": "assistant", "content": reply}])
+        except Exception as error:
+            detail = error.response.text if isinstance(error, requests.RequestException) and error.response is not None else str(error)
+            self.failed.emit(detail)
 
 
 class ServerSettings(QDialog):
@@ -96,13 +131,13 @@ class ServerSettings(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.url = QLineEdit(base_url)
-        self.url.setPlaceholderText("http://localhost:8000")
+        self.url.setPlaceholderText("http://192.168.0.147:8000")
         self.token = QLineEdit(token)
         self.token.setEchoMode(QLineEdit.Password)
         self.token.setPlaceholderText("Your SCRAP server token")
         form.addRow("Server address", self.url)
         form.addRow("Access token", self.token)
-        note = QLabel("The server provides the AI model. Project files stay on this PC and are reviewed before applying.")
+        note = QLabel("Your PC runs the project tools. This server provides Ollama model responses.")
         note.setWordWrap(True)
         note.setStyleSheet(f"color:{MUTED};font-size:11px")
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -113,55 +148,6 @@ class ServerSettings(QDialog):
         layout.addWidget(buttons)
 
 
-class RequestWorker(QThread):
-    completed = Signal(dict)
-    failed = Signal(str)
-    activity = Signal(str)
-
-    def __init__(self, base_url, token, prompt, model, workspace, history):
-        super().__init__()
-        self.base_url = base_url.rstrip("/")
-        self.token = token
-        self.payload = {
-            "prompt": prompt,
-            "model": model,
-            "workspace": workspace,
-            "history": history
-        }
-
-    def run(self):
-        try:
-            headers = {}
-            if self.token:
-                headers["X-SCRAP-Token"] = self.token
-            response = requests.post(
-                f"{self.base_url}/v1/chat/stream",
-                json=self.payload,
-                headers=headers,
-                timeout=(10, 600),
-                stream=True
-            )
-            response.raise_for_status()
-            response.encoding = "utf-8"
-            result = None
-            for line in response.iter_lines(decode_unicode=True):
-                if not line or not line.startswith("data:"):
-                    continue
-                event = json.loads(line[5:].strip())
-                if event.get("type") == "activity":
-                    self.activity.emit(event.get("message", "Working…"))
-                elif event.get("type") == "result":
-                    result = event.get("data", {})
-                elif event.get("type") == "error":
-                    raise RuntimeError(event.get("message", "Server error"))
-            if result is None:
-                raise RuntimeError("The server ended the stream without a result")
-            self.completed.emit(result)
-        except Exception as error:
-            detail = error.response.text if isinstance(error, requests.RequestException) and error.response is not None else str(error)
-            self.failed.emit(detail)
-
-
 class ChangeReviewDialog(QDialog):
     def __init__(self, changes, parent=None):
         super().__init__(parent)
@@ -170,14 +156,14 @@ class ChangeReviewDialog(QDialog):
         layout = QVBoxLayout(self)
         heading = QLabel(f"Review {len(changes)} proposed file change(s)")
         heading.setStyleSheet("font-size:16px;font-weight:600")
-        note = QLabel("These edits are in a temporary copy. Apply them to your project only if the diff looks right.")
+        note = QLabel("Review the proposed edits. Your original project stays untouched until you apply them.")
         note.setWordWrap(True)
         note.setStyleSheet(f"color:{MUTED}")
         self.diff_view = QTextEdit()
         self.diff_view.setReadOnly(True)
         self.diff_view.setLineWrapMode(QTextEdit.NoWrap)
         self.diff_view.setPlainText("\n\n".join(change["diff"] for change in changes))
-        self.diff_view.setStyleSheet(f"background:{PANEL};border:1px solid {BORDER};padding:10px;font-family:Consolas,monospace;font-size:11px")
+        self.diff_view.setStyleSheet(f"background:{PANEL};border:1px solid {BORDER};padding:12px;font-family:Consolas,monospace;font-size:11px")
         buttons = QDialogButtonBox()
         apply_button = buttons.addButton("Apply changes", QDialogButtonBox.AcceptRole)
         discard_button = buttons.addButton("Discard", QDialogButtonBox.DestructiveRole)
@@ -197,15 +183,26 @@ class MainWindow(QMainWindow):
         self.server_token = self.settings.value("server_token", "")
         self.model = self.settings.value("model", "qwen2.5-coder:1.5b")
         self.project_path = self.settings.value("project_path", "")
-        self.history = []
+        self.mode = self.settings.value("mode", "chat")
         self.worker = None
-        self.setWindowTitle("SCRAP")
-        self.resize(1180, 780)
-        self.build_ui()
-        self.check_server()
         self.update_worker = None
         self.download_worker = None
+        self.conversations = {}
+        app_data = Path(QStandardPaths.writableLocation(QStandardPaths.AppDataLocation))
+        app_data.mkdir(parents=True, exist_ok=True)
+        self.history_file = app_data / "conversations.json"
+        self.load_conversations()
+        self.active_chat_id = None
+        self.setWindowTitle("SCRAP")
+        self.resize(1320, 860)
+        self.setMinimumSize(980, 680)
+        self.build_ui()
+        self.refresh_history_list()
+        self.set_mode(self.mode)
+        self.check_server()
         QTimer.singleShot(1800, self.check_for_updates)
+        if not self.conversations:
+            self.new_chat()
 
     def build_ui(self):
         root = QWidget()
@@ -215,61 +212,60 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
 
         sidebar = QFrame()
-        sidebar.setFixedWidth(256)
+        sidebar.setFixedWidth(258)
         sidebar.setStyleSheet(f"background:{SIDEBAR};border-right:1px solid {BORDER}")
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(16, 18, 16, 14)
+        side.setContentsMargins(14, 18, 14, 14)
         side.setSpacing(8)
 
         brand = QHBoxLayout()
-        logo = QLabel("✺")
-        logo.setStyleSheet(f"color:{ACCENT};font-size:25px")
-        name = QLabel("SCRAP")
-        name.setStyleSheet("font-family:Georgia;font-size:21px;font-weight:500")
+        mark = QLabel("✳")
+        mark.setStyleSheet(f"color:{ACCENT};font-size:24px")
+        logo = QLabel("SCRAP")
+        logo.setStyleSheet("font-size:20px;font-weight:700;letter-spacing:1px")
+        brand.addWidget(mark)
         brand.addWidget(logo)
-        brand.addWidget(name)
         brand.addStretch()
         side.addLayout(brand)
 
-        new_task = QPushButton("＋   New task")
-        new_task.setMinimumHeight(40)
-        new_task.clicked.connect(self.new_chat)
-        side.addWidget(new_task)
+        self.new_chat_button = QPushButton("＋   New chat")
+        self.new_chat_button.setMinimumHeight(40)
+        self.new_chat_button.clicked.connect(self.new_chat)
+        side.addWidget(self.new_chat_button)
 
-        side.addWidget(self.section("PROJECT"))
+        self.search_history = QLineEdit()
+        self.search_history.setPlaceholderText("Search conversations")
+        self.search_history.textChanged.connect(self.filter_history)
+        side.addWidget(self.search_history)
+
+        side.addWidget(self.section("RECENTS"))
+        self.history_list = QListWidget()
+        self.history_list.setSpacing(3)
+        self.history_list.itemClicked.connect(self.open_conversation)
+        self.history_list.setStyleSheet(f"background:transparent;border:0;color:{TEXT};font-size:12px")
+        side.addWidget(self.history_list, 1)
+
+        side.addWidget(self.section("WORKSPACE"))
         self.workspace_input = QLineEdit(self.project_path)
         self.workspace_input.setReadOnly(True)
         self.workspace_input.setPlaceholderText("No project selected")
-        self.workspace_input.setToolTip("Project folder on this PC")
-        choose_project = QPushButton("Choose project…")
-        choose_project.clicked.connect(self.choose_project)
+        self.workspace_input.setToolTip("Selected folder on this PC")
         side.addWidget(self.workspace_input)
+        choose_project = QPushButton("Choose project folder…")
+        choose_project.clicked.connect(self.choose_project)
         side.addWidget(choose_project)
 
-        side.addWidget(self.section("CHANGED FILES"))
-        self.changed_files = QListWidget()
-        self.changed_files.setMinimumHeight(150)
-        self.changed_files.setStyleSheet(
-            f"background:transparent;border:0;color:{TEXT};font-size:12px"
-        )
-        self.changed_files.addItem("No changes yet")
-        side.addWidget(self.changed_files, 1)
-
-        side.addWidget(self.section("MODEL"))
-        self.model_box = QComboBox()
-        self.model_box.setEditable(True)
-        self.model_box.addItems([self.model])
-        self.model_box.setCurrentText(self.model)
-        self.model_box.currentTextChanged.connect(self.save_model)
-        side.addWidget(self.model_box)
-
+        bottom = QHBoxLayout()
         self.connection = QLabel("Checking server…")
         self.connection.setStyleSheet(f"color:{MUTED};font-size:11px")
-        side.addWidget(self.connection)
-
-        settings_button = QPushButton("⚙   Server settings")
+        bottom.addWidget(self.connection)
+        bottom.addStretch()
+        settings_button = QPushButton("⚙")
+        settings_button.setFixedWidth(38)
+        settings_button.setToolTip("Server settings")
         settings_button.clicked.connect(self.open_settings)
-        side.addWidget(settings_button)
+        bottom.addWidget(settings_button)
+        side.addLayout(bottom)
         layout.addWidget(sidebar)
 
         main = QWidget()
@@ -278,161 +274,294 @@ class MainWindow(QMainWindow):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
 
-        top = QFrame()
-        top.setFixedHeight(52)
-        top.setStyleSheet(f"border-bottom:1px solid {BORDER}")
-        top_row = QHBoxLayout(top)
-        top_row.setContentsMargins(22, 0, 22, 0)
-        self.heading = QLabel("New task")
+        header = QFrame()
+        header.setFixedHeight(58)
+        header.setStyleSheet(f"background:{BG};border-bottom:1px solid {BORDER}")
+        header_row = QHBoxLayout(header)
+        header_row.setContentsMargins(28, 0, 28, 0)
+        self.heading = QLabel("New chat")
         self.heading.setStyleSheet("font-size:14px;font-weight:600")
-        top_row.addWidget(self.heading)
-        top_row.addStretch()
-        self.server_badge = QLabel("AI SERVER")
-        self.server_badge.setStyleSheet(
-            f"color:{MUTED};font-size:10px;letter-spacing:1px"
-        )
-        top_row.addWidget(self.server_badge)
-        body.addWidget(top)
+        header_row.addWidget(self.heading)
+        header_row.addStretch()
+        self.mode_label = QLabel("CHAT")
+        self.mode_label.setStyleSheet(f"color:{ACCENT};font-size:10px;font-weight:700;letter-spacing:1.5px")
+        header_row.addWidget(self.mode_label)
+        body.addWidget(header)
 
         self.chat = QTextEdit()
         self.chat.setReadOnly(True)
-        self.chat.document().setDefaultStyleSheet("pre { background:#30302e; border:1px solid #3d3d3a; border-radius:8px; padding:12px; } code { background:#30302e; color:#e7b49e; font-family:Consolas,monospace; } blockquote { border-left:3px solid #d97757; padding-left:12px; color:#9c9a92; } a { color:#d97757; } table { border-collapse:collapse; } th,td { border:1px solid #3d3d3a; padding:6px 9px; }")
-        self.chat.setStyleSheet(
-            f"background:{BG};border:0;padding:26px 8%;font-size:14px"
+        self.chat.setFrameShape(QFrame.NoFrame)
+        self.chat.document().setDefaultStyleSheet(
+            "pre { background:#292927; border:1px solid #383835; border-radius:8px; padding:12px; } "
+            "code { background:#292927; color:#e7b49e; font-family:Consolas,monospace; } "
+            "blockquote { border-left:3px solid #d97757; padding-left:12px; color:#99978f; } "
+            "a { color:#e69a7f; } table { border-collapse:collapse; } "
+            "th,td { border:1px solid #383835; padding:6px 9px; }"
         )
-        self.show_welcome()
+        self.chat.setStyleSheet(f"background:{BG};border:0;padding:24px 10%;font-size:14px")
         body.addWidget(self.chat, 1)
 
-        composer = QWidget()
-        composer_layout = QVBoxLayout(composer)
-        composer_layout.setContentsMargins(24, 10, 24, 20)
-        self.prompt = QTextEdit()
-        self.prompt.setFixedHeight(112)
-        self.prompt.setPlaceholderText(
-            "Tell SCRAP what to build, change, or fix in your project…"
-        )
-        self.prompt.setStyleSheet(
-            f"background:{PANEL};border:1px solid {BORDER};"
-            "border-radius:18px;padding:14px;font-size:14px"
-        )
-        self.prompt.installEventFilter(self)
+        composer_shell = QFrame()
+        composer_shell.setStyleSheet(f"background:{BG};border-top:0")
+        composer_layout = QVBoxLayout(composer_shell)
+        composer_layout.setContentsMargins(30, 8, 30, 20)
+        composer_layout.setSpacing(8)
 
-        row = QHBoxLayout()
-        hint = QLabel("Enter to run  ·  Shift + Enter for a new line")
-        hint.setStyleSheet(f"color:{MUTED};font-size:11px")
-        row.addWidget(hint)
-        row.addStretch()
-        self.send_button = QPushButton("Run task  ↗")
-        self.send_button.setMinimumHeight(36)
+        self.composer = QFrame()
+        self.composer.setObjectName("composer")
+        self.composer.setStyleSheet(f"QFrame#composer {{background:{PANEL};border:1px solid #444440;border-radius:16px}}")
+        composer_inner = QVBoxLayout(self.composer)
+        composer_inner.setContentsMargins(14, 10, 12, 10)
+        composer_inner.setSpacing(8)
+        self.prompt = QTextEdit()
+        self.prompt.setFixedHeight(74)
+        self.prompt.setPlaceholderText("Message SCRAP…")
+        self.prompt.setStyleSheet("background:transparent;border:0;padding:5px;font-size:14px")
+        self.prompt.installEventFilter(self)
+        composer_inner.addWidget(self.prompt)
+
+        controls = QHBoxLayout()
+        self.chat_mode_button = QPushButton("Chat")
+        self.code_mode_button = QPushButton("Code")
+        for button in (self.chat_mode_button, self.code_mode_button):
+            button.setCheckable(True)
+            button.setMinimumHeight(32)
+        self.chat_mode_button.clicked.connect(lambda: self.set_mode("chat"))
+        self.code_mode_button.clicked.connect(lambda: self.set_mode("code"))
+        controls.addWidget(self.chat_mode_button)
+        controls.addWidget(self.code_mode_button)
+        mode_divider = QLabel("·")
+        mode_divider.setStyleSheet(f"color:{MUTED}")
+        controls.addWidget(mode_divider)
+        self.project_hint = QLabel("No project selected")
+        self.project_hint.setStyleSheet(f"color:{MUTED};font-size:11px")
+        controls.addWidget(self.project_hint)
+        controls.addStretch()
+        self.model_box = QComboBox()
+        self.model_box.setMinimumWidth(190)
+        self.model_box.setMaximumWidth(260)
+        self.model_box.setToolTip("Choose the Ollama model for this conversation")
+        self.model_box.currentTextChanged.connect(self.save_model)
+        controls.addWidget(self.model_box)
+        self.send_button = QPushButton("↑")
+        self.send_button.setObjectName("sendButton")
+        self.send_button.setFixedSize(38, 36)
+        self.send_button.setToolTip("Send message (Enter)")
         self.send_button.clicked.connect(self.send)
-        row.addWidget(self.send_button)
-        composer_layout.addWidget(self.prompt)
-        composer_layout.addLayout(row)
-        body.addWidget(composer)
+        controls.addWidget(self.send_button)
+        composer_inner.addLayout(controls)
+        composer_layout.addWidget(self.composer, 0, Qt.AlignHCenter)
+        self.composer.setMaximumWidth(900)
+        hint = QLabel("AI can make mistakes. In Code mode, review changes before applying them.")
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setStyleSheet(f"color:#77756f;font-size:10px")
+        composer_layout.addWidget(hint)
+        body.addWidget(composer_shell)
         layout.addWidget(main, 1)
 
         self.setStyleSheet(f"""
             QMainWindow, QWidget {{ background:{BG}; color:{TEXT}; }}
-            QFrame {{ border:0; }}
             QPushButton {{
                 background:{PANEL}; color:{TEXT}; border:1px solid {BORDER};
-                border-radius:9px; padding:9px 12px; text-align:left;
-                font-size:12px;
+                border-radius:9px; padding:8px 11px; text-align:left; font-size:12px;
             }}
-            QPushButton:hover {{ background:{ALT}; border-color:#5a5954; }}
-            QPushButton:pressed {{ background:#3a3935; }}
-            QPushButton:disabled {{ color:#77736d; background:#292825; }}
+            QPushButton:hover {{ background:{PANEL_HOVER}; border-color:#55554f; }}
+            QPushButton:checked {{ background:#49352e; border-color:{ACCENT}; color:#f3c4b2; }}
+            QPushButton:disabled {{ color:#77736d; background:#252523; }}
+            QPushButton#sendButton {{ background:{ACCENT}; color:white; border:0; border-radius:11px; font-size:20px; font-weight:700; }}
+            QPushButton#sendButton:hover {{ background:#e18464; }}
             QComboBox, QLineEdit {{
                 background:{PANEL}; color:{TEXT}; border:1px solid {BORDER};
-                border-radius:8px; padding:9px 10px;
-                selection-background-color:{ACCENT};
+                border-radius:8px; padding:8px 10px; selection-background-color:{ACCENT};
             }}
-            QComboBox:focus, QLineEdit:focus, QTextEdit:focus {{
-                border:1px solid #71675f;
-            }}
+            QComboBox:focus, QLineEdit:focus {{ border:1px solid #71675f; }}
+            QComboBox::drop-down {{ border:0; width:22px; }}
             QTextEdit {{ color:{TEXT}; selection-background-color:#75503f; }}
-            QListWidget {{ background:transparent; border:0; outline:0; }}
+            QListWidget {{ outline:0; }}
+            QListWidget::item {{ padding:9px 10px; border-radius:7px; }}
+            QListWidget::item:hover {{ background:{PANEL_HOVER}; }}
+            QListWidget::item:selected {{ background:#38332f; color:{TEXT}; }}
             QScrollBar:vertical {{ background:transparent; width:7px; margin:2px; }}
-            QScrollBar::handle:vertical {{
-                background:#55534d; border-radius:3px; min-height:24px;
-            }}
+            QScrollBar::handle:vertical {{ background:#55534d; border-radius:3px; min-height:24px; }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
         """)
 
-    def show_welcome(self):
-        self.chat.setHtml(
-            f'<div style="margin:72px auto 0;max-width:720px">'
-            f'<p style="color:{ACCENT};font-size:13px;letter-spacing:2px">✺  SCRAP CODING AGENT</p>'
-            f'<h1 style="font-family:Georgia;font-size:36px;font-weight:400;margin:18px 0 12px">'
-            'What are we building?</h1>'
-            f'<p style="color:{MUTED};font-size:14px;line-height:1.7">'
-            'Describe a feature, ask for a bug fix, or let SCRAP work through your project. '
-            'It works in a temporary copy of your selected PC project and shows you the changes before applying them.</p>'
-            f'<p style="color:{MUTED};font-size:12px;margin-top:24px">'
-            'The AI model runs on your configured server. Your project files stay on this PC.</p></div>'
+    def section(self, value):
+        label = QLabel(value)
+        label.setStyleSheet(f"color:{MUTED};font-size:10px;font-weight:700;letter-spacing:1.3px;margin:12px 4px 3px")
+        return label
+
+    def load_conversations(self):
+        try:
+            data = json.loads(self.history_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                self.conversations = data
+        except (OSError, ValueError):
+            self.conversations = {}
+
+    def save_conversations(self):
+        try:
+            self.history_file.write_text(json.dumps(self.conversations, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as error:
+            self.connection.setToolTip(f"Could not save chat history: {error}")
+
+    def refresh_history_list(self):
+        self.history_list.clear()
+        ordered = sorted(self.conversations.items(), key=lambda pair: pair[1].get("updated", ""), reverse=True)
+        query = self.search_history.text().strip().lower() if hasattr(self, "search_history") else ""
+        for chat_id, conversation in ordered:
+            title = conversation.get("title", "New chat")
+            if query and query not in title.lower():
+                continue
+            item = QListWidgetItem(title)
+            item.setData(Qt.UserRole, chat_id)
+            item.setToolTip(f"{conversation.get('mode', 'chat').title()} · {conversation.get('updated', '')}")
+            self.history_list.addItem(item)
+            if chat_id == self.active_chat_id:
+                self.history_list.setCurrentItem(item)
+
+    def new_chat(self):
+        self.save_active_conversation()
+        chat_id = str(uuid.uuid4())
+        self.conversations[chat_id] = {
+            "title": "New chat", "mode": self.mode, "model": self.model,
+            "messages": [], "history": [], "updated": datetime.now().isoformat(timespec="seconds")
+        }
+        self.active_chat_id = chat_id
+        self.heading.setText("New chat")
+        self.chat.clear()
+        self.show_welcome()
+        self.refresh_history_list()
+        self.save_conversations()
+        self.prompt.setFocus()
+
+    def save_active_conversation(self):
+        if not self.active_chat_id or self.active_chat_id not in self.conversations:
+            return
+        conversation = self.conversations[self.active_chat_id]
+        conversation["mode"] = self.mode
+        conversation["model"] = self.model
+        conversation["updated"] = datetime.now().isoformat(timespec="seconds")
+        self.save_conversations()
+
+    def open_conversation(self, item):
+        chat_id = item.data(Qt.UserRole)
+        if chat_id == self.active_chat_id:
+            return
+        self.save_active_conversation()
+        conversation = self.conversations.get(chat_id)
+        if not conversation:
+            return
+        self.active_chat_id = chat_id
+        self.mode = conversation.get("mode", "chat")
+        self.model = conversation.get("model", self.model)
+        self.history = conversation.get("history", [])
+        self.heading.setText(conversation.get("title", "New chat"))
+        self.set_mode(self.mode, persist=False)
+        self.render_messages(conversation.get("messages", []))
+        if self.model_box.findText(self.model) >= 0:
+            self.model_box.setCurrentText(self.model)
+        self.refresh_history_list()
+
+    def filter_history(self, _text):
+        self.refresh_history_list()
+
+    def render_messages(self, messages):
+        if not messages:
+            self.show_welcome()
+            return
+        parts = []
+        for message in messages:
+            speaker = message.get("role", "assistant")
+            content = message.get("content", "")
+            parts.append(self.message_html("YOU" if speaker == "user" else "SCRAP", content))
+        self.chat.setHtml("<div style='max-width:820px;margin:0 auto'>" + "".join(parts) + "</div>")
+        self.chat.moveCursor(self.chat.textCursor().End)
+
+    def message_html(self, speaker, message):
+        safe_message = html.escape(str(message))
+        rendered = markdown.markdown(safe_message, extensions=["fenced_code", "tables", "sane_lists"])
+        color = ACCENT if speaker == "YOU" else MUTED
+        return (
+            f'<div style="margin:22px 0 28px">'
+            f'<p style="color:{color};font-size:10px;font-weight:700;letter-spacing:1.3px;margin-bottom:8px">{speaker}</p>'
+            f'<div style="color:{TEXT};line-height:1.75;font-size:14px">{rendered}</div></div>'
         )
 
+    def append_message(self, speaker, message):
+        if self.chat.document().isEmpty():
+            self.chat.setHtml("<div style='max-width:820px;margin:0 auto'></div>")
+        cursor = self.chat.textCursor()
+        cursor.movePosition(cursor.End)
+        cursor.insertHtml(self.message_html(speaker, message))
+        self.chat.setTextCursor(cursor)
+        self.chat.ensureCursorVisible()
+
+    def show_welcome(self):
+        if self.mode == "code":
+            title = "What should we build?"
+            subtitle = "SCRAP can inspect your selected project, edit files, and run approved commands. You'll review changes before they touch your originals."
+            suggestions = ["Explain how this project works", "Find bugs and suggest fixes", "Build a new feature"]
+        else:
+            title = "What's on your mind?"
+            subtitle = "Ask questions, explore ideas, learn something new, or just think out loud."
+            suggestions = ["Explain something simply", "Help me plan a project", "Brainstorm ideas with me"]
+        chips = "".join(
+            f'<div style="display:inline-block;background:{PANEL};border:1px solid {BORDER};border-radius:9px;padding:10px 13px;margin:5px;color:{MUTED};font-size:12px">{html.escape(item)}</div>'
+            for item in suggestions
+        )
+        self.chat.setHtml(
+            f'<div style="max-width:700px;margin:90px auto 0">'
+            f'<p style="color:{ACCENT};font-size:11px;font-weight:700;letter-spacing:2px">✳ SCRAP</p>'
+            f'<h1 style="font-size:34px;font-weight:600;margin:12px 0">{title}</h1>'
+            f'<p style="color:{MUTED};font-size:14px;line-height:1.8;max-width:600px">{subtitle}</p>'
+            f'<div style="margin-top:24px">{chips}</div></div>'
+        )
+
+    def set_mode(self, mode, persist=True):
+        self.mode = mode if mode in ("chat", "code") else "chat"
+        self.chat_mode_button.setChecked(self.mode == "chat")
+        self.code_mode_button.setChecked(self.mode == "code")
+        self.mode_label.setText("CHAT" if self.mode == "chat" else "CODE AGENT")
+        self.project_hint.setText(
+            Path(self.project_path).name if self.project_path else "No project selected"
+        )
+        self.prompt.setPlaceholderText(
+            "Message SCRAP…" if self.mode == "chat"
+            else "Describe what to inspect, build, change, or fix…"
+        )
+        if self.active_chat_id and self.active_chat_id in self.conversations and persist:
+            self.conversations[self.active_chat_id]["mode"] = self.mode
+            self.save_conversations()
+        if self.chat.document().isEmpty() or not self.conversations.get(self.active_chat_id, {}).get("messages"):
+            self.show_welcome()
+
     def check_for_updates(self):
-        self.update_worker = UpdateCheckWorker(self)
+        self.update_worker = UpdateCheckWorker()
         self.update_worker.update_available.connect(self.offer_update)
         self.update_worker.start()
 
     def offer_update(self, version, download_url):
         answer = QMessageBox.question(
-            self,
-            "SCRAP update available",
-            f"SCRAP {version} is available. You are using {APP_VERSION}.\\n\\nDownload and install the update now?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes
+            self, "SCRAP update available",
+            f"SCRAP {version} is available. You are using {APP_VERSION}.\n\nInstall the update now?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
         )
         if answer == QMessageBox.Yes:
-            self.append_message("SCRAP", f"Downloading update {version}…", MUTED)
             self.download_worker = UpdateDownloadWorker(download_url)
             self.download_worker.downloaded.connect(self.install_update)
-            self.download_worker.failed.connect(self.update_failed)
+            self.download_worker.failed.connect(lambda error: QMessageBox.warning(self, "Update failed", error))
             self.download_worker.start()
 
     def install_update(self, installer_path):
         try:
-            subprocess.Popen([
-                installer_path,
-                "/CLOSEAPPLICATIONS",
-                "/RESTARTAPPLICATIONS"
-            ])
+            subprocess.Popen([installer_path, "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
             QApplication.quit()
         except Exception as error:
-            self.update_failed(str(error))
-
-    def update_failed(self, error):
-        QMessageBox.warning(
-            self,
-            "SCRAP update failed",
-            f"The update could not be installed.\\n\\n{error}"
-        )
-
-    def section(self, value):
-        label = QLabel(value)
-        label.setStyleSheet(f"color:{MUTED};font-size:11px;font-weight:600;letter-spacing:1.2px;margin-top:14px")
-        return label
-
-    def eventFilter(self, obj, event):
-        if obj is self.prompt and event.type() == QEvent.Type.KeyPress:
-            if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not event.modifiers() & Qt.ShiftModifier:
-                self.send()
-                return True
-        return super().eventFilter(obj, event)
-
-    def append_message(self, speaker, message, color=TEXT):
-        rendered = markdown.markdown(str(message), extensions=["fenced_code", "tables", "sane_lists"])
-        self.chat.append(f'<p style="color:{ACCENT if speaker == "YOU" else MUTED};font-size:10px;font-weight:600;letter-spacing:1.2px;margin-top:22px">{speaker}</p><div style="color:{color};line-height:1.6">{rendered}</div>')
-
-    def update_activity(self, message):
-        self.append_message("WORKING", message, MUTED)
+            QMessageBox.warning(self, "Update failed", str(error))
 
     def headers(self):
-        if self.server_token:
-            return {"X-SCRAP-Token": self.server_token}
-        return {}
+        return {"X-SCRAP-Token": self.server_token} if self.server_token else {}
 
     def check_server(self):
         try:
@@ -440,19 +569,23 @@ class MainWindow(QMainWindow):
             response.raise_for_status()
             data = response.json()
             models = data.get("models", [])
-            current = self.model_box.currentText()
+            current = self.model
+            self.model_box.blockSignals(True)
             self.model_box.clear()
-            self.model_box.addItems(models or [current])
+            self.model_box.addItems(models)
             if current in models:
                 self.model_box.setCurrentText(current)
-            elif data.get("default"):
-                self.model_box.setCurrentText(data["default"])
-                self.model = data["default"]
-            self.connection.setText("●  Server connected")
+            elif models:
+                self.model = data.get("default") if data.get("default") in models else models[0]
+                self.model_box.setCurrentText(self.model)
+            self.model_box.blockSignals(False)
+            self.connection.setText("● Connected")
             self.connection.setStyleSheet("color:#8fceaa;font-size:11px")
         except Exception:
-            self.connection.setText("●  Server unavailable")
+            self.model_box.blockSignals(False)
+            self.connection.setText("● Offline")
             self.connection.setStyleSheet("color:#e49b9b;font-size:11px")
+            self.connection.setToolTip("Check your server address, token, and that Ollama is running.")
 
     def open_settings(self):
         dialog = ServerSettings(self.server_url, self.server_token, self)
@@ -464,68 +597,103 @@ class MainWindow(QMainWindow):
             self.check_server()
 
     def choose_project(self):
-        folder = QFileDialog.getExistingDirectory(
-            self, "Choose a project folder",
-            self.project_path or os.path.expanduser("~")
-        )
+        folder = QFileDialog.getExistingDirectory(self, "Choose a project folder", self.project_path or os.path.expanduser("~"))
         if folder:
             self.project_path = folder
             self.workspace_input.setText(folder)
             self.settings.setValue("project_path", folder)
-            self.changed_files.clear()
-            self.changed_files.addItem("Project selected")
+            self.project_hint.setText(Path(folder).name)
+            self.append_system_notice(f"Project selected: {folder}")
 
     def save_model(self, model):
         if model.strip():
             self.model = model.strip()
             self.settings.setValue("model", self.model)
+            if self.active_chat_id and self.active_chat_id in self.conversations:
+                self.conversations[self.active_chat_id]["model"] = self.model
+                self.save_conversations()
+
+    def append_system_notice(self, message):
+        self.append_message("SCRAP", message)
+
+    def eventFilter(self, obj, event):
+        if obj is self.prompt and event.type() == QEvent.Type.KeyPress:
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not event.modifiers() & Qt.ShiftModifier:
+                self.send()
+                return True
+        return super().eventFilter(obj, event)
 
     def send(self):
         prompt = self.prompt.toPlainText().strip()
         if not prompt or (self.worker and self.worker.isRunning()):
             return
-        if not self.project_path or not Path(self.project_path).is_dir():
-            QMessageBox.information(self, "Choose a project", "Choose a project folder on this PC before starting a task.")
+        if self.mode == "code" and (not self.project_path or not Path(self.project_path).is_dir()):
+            QMessageBox.information(self, "Choose a project", "Select a project folder before using Code mode.")
             return
+        if not self.active_chat_id:
+            self.new_chat()
+        conversation = self.conversations[self.active_chat_id]
+        if not conversation.get("messages"):
+            title = prompt[:42].strip()
+            conversation["title"] = title + ("…" if len(prompt) > 42 else "")
+            self.heading.setText(conversation["title"])
         self.prompt.clear()
+        conversation.setdefault("messages", []).append({"role": "user", "content": prompt})
         self.append_message("YOU", prompt)
-        self.append_message("SCRAP", "Planning task and creating a safe working copy…", MUTED)
         self.send_button.setEnabled(False)
-        self.worker = LocalAgentWorker(
-            self.server_url, self.server_token, self.model,
-            self.project_path, prompt, list(self.history)
-        )
-        self.worker.activity.connect(self.update_activity)
-        self.worker.approval_requested.connect(self.approve_command)
-        self.worker.completed.connect(self.request_finished)
-        self.worker.failed.connect(self.request_failed)
+        self.send_button.setText("…")
+        self.save_active_conversation()
+        self.refresh_history_list()
+
+        if self.mode == "chat":
+            self.worker = ChatWorker(self.server_url, self.server_token, self.model, conversation.get("history", []), prompt)
+            self.worker.completed.connect(self.chat_finished)
+            self.worker.failed.connect(self.request_failed)
+        else:
+            self.append_system_notice("Inspecting your selected project and preparing a working copy…")
+            self.worker = LocalAgentWorker(
+                self.server_url, self.server_token, self.model,
+                self.project_path, prompt, conversation.get("history", [])
+            )
+            self.worker.activity.connect(self.update_activity)
+            self.worker.approval_requested.connect(self.approve_command)
+            self.worker.completed.connect(self.code_finished)
+            self.worker.failed.connect(self.request_failed)
         self.worker.start()
+
+    def chat_finished(self, reply, history):
+        conversation = self.conversations[self.active_chat_id]
+        conversation["history"] = history
+        conversation["messages"].append({"role": "assistant", "content": reply})
+        self.append_message("SCRAP", reply)
+        self.finish_request()
+
+    def update_activity(self, message):
+        self.append_system_notice("↳ " + message)
 
     def approve_command(self, details, approval):
         ready, answer = approval
         choice = QMessageBox.question(
             self, "SCRAP wants to run a command",
-            details + "\n\nThis command runs in a temporary project copy, but may still access other resources available to your Windows account. Only approve commands you understand.",
+            details + "\n\nThis runs with your Windows account permissions. It is not a full sandbox. Only approve commands you understand.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
         answer["approved"] = choice == QMessageBox.Yes
         ready.set()
 
-    def request_finished(self, result):
-        self.history = result.get("history", self.history)
+    def code_finished(self, result):
+        conversation = self.conversations[self.active_chat_id]
+        conversation["history"] = result.get("history", conversation.get("history", []))
         reply = result.get("reply", "The agent returned an empty response.")
-        changes = result.get("changes", [])
-        self.changed_files.clear()
-        for change in changes:
-            self.changed_files.addItem(change["path"])
-        if not changes:
-            self.changed_files.addItem("No changes in this task")
+        conversation["messages"].append({"role": "assistant", "content": reply})
         self.append_message("SCRAP", reply)
-
+        changes = result.get("changes", [])
         if changes:
+            self.append_system_notice(f"SCRAP proposed {len(changes)} file change(s). Opening review…")
             dialog = ChangeReviewDialog(changes, self)
             if dialog.exec() == QDialog.Accepted:
                 project = Path(result["project"]).resolve()
+                applied = 0
                 for change in changes:
                     relative = Path(change["path"])
                     target = (project / relative).resolve()
@@ -533,30 +701,35 @@ class MainWindow(QMainWindow):
                         continue
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(change["staged"], target)
-                self.append_message("REVIEW", f"Applied {len(changes)} reviewed file change(s) to your project.", ACCENT)
+                    applied += 1
+                self.append_system_notice(f"Applied {applied} reviewed file change(s).")
+                conversation["messages"].append({"role": "assistant", "content": f"Applied {applied} reviewed file change(s)."})
             else:
-                self.append_message("REVIEW", "Changes discarded. Your original project was left untouched.", MUTED)
+                self.append_system_notice("Changes discarded. Your original project was left untouched.")
         stage = result.get("stage")
         if stage:
             shutil.rmtree(Path(stage).parent, ignore_errors=True)
+        self.finish_request()
+
+    def finish_request(self):
         self.send_button.setEnabled(True)
+        self.send_button.setText("↑")
+        self.save_active_conversation()
+        self.refresh_history_list()
 
     def request_failed(self, error):
-        self.append_message("TASK FAILED", error, "#ff8e8e")
-        self.send_button.setEnabled(True)
+        self.append_system_notice("Request failed: " + error)
+        self.finish_request()
 
-    def new_chat(self):
-        self.history = []
-        self.chat.clear()
-        self.changed_files.clear()
-        self.changed_files.addItem("No changes yet")
-        self.heading.setText("New task")
-        self.show_welcome()
+    def closeEvent(self, event):
+        self.save_active_conversation()
+        super().closeEvent(event)
 
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setApplicationName("SCRAP")
+    app.setOrganizationName("SCRAP")
     app.setFont(QFont("Segoe UI", 10))
     window = MainWindow()
     window.show()
