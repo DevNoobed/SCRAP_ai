@@ -201,7 +201,14 @@ class MainWindow(QMainWindow):
         self.set_mode(self.mode)
         self.check_server()
         QTimer.singleShot(1800, self.check_for_updates)
-        if not self.conversations:
+        if self.conversations:
+            latest = max(self.conversations.items(), key=lambda pair: pair[1].get("updated", ""))[0]
+            for index in range(self.history_list.count()):
+                item = self.history_list.item(index)
+                if item.data(Qt.UserRole) == latest:
+                    self.open_conversation(item)
+                    break
+        else:
             self.new_chat()
 
     def build_ui(self):
@@ -340,6 +347,7 @@ class MainWindow(QMainWindow):
         self.model_box = QComboBox()
         self.model_box.setMinimumWidth(190)
         self.model_box.setMaximumWidth(260)
+        self.model_box.addItem(self.model)
         self.model_box.setToolTip("Choose the Ollama model for this conversation")
         self.model_box.currentTextChanged.connect(self.save_model)
         controls.addWidget(self.model_box)
@@ -455,7 +463,7 @@ class MainWindow(QMainWindow):
         self.active_chat_id = chat_id
         self.mode = conversation.get("mode", "chat")
         self.model = conversation.get("model", self.model)
-        self.history = conversation.get("history", [])
+        self.history = conversation.get("chat_history" if self.mode == "chat" else "code_history", [])
         self.heading.setText(conversation.get("title", "New chat"))
         self.set_mode(self.mode, persist=False)
         self.render_messages(conversation.get("messages", []))
@@ -646,14 +654,14 @@ class MainWindow(QMainWindow):
         self.refresh_history_list()
 
         if self.mode == "chat":
-            self.worker = ChatWorker(self.server_url, self.server_token, self.model, conversation.get("history", []), prompt)
+            self.worker = ChatWorker(self.server_url, self.server_token, self.model, conversation.get("chat_history", []), prompt)
             self.worker.completed.connect(self.chat_finished)
             self.worker.failed.connect(self.request_failed)
         else:
             self.append_system_notice("Inspecting your selected project and preparing a working copy…")
             self.worker = LocalAgentWorker(
                 self.server_url, self.server_token, self.model,
-                self.project_path, prompt, conversation.get("history", [])
+                self.project_path, prompt, conversation.get("code_history", [])
             )
             self.worker.activity.connect(self.update_activity)
             self.worker.approval_requested.connect(self.approve_command)
@@ -663,7 +671,7 @@ class MainWindow(QMainWindow):
 
     def chat_finished(self, reply, history):
         conversation = self.conversations[self.active_chat_id]
-        conversation["history"] = history
+        conversation["chat_history"] = history
         conversation["messages"].append({"role": "assistant", "content": reply})
         self.append_message("SCRAP", reply)
         self.finish_request()
@@ -683,7 +691,7 @@ class MainWindow(QMainWindow):
 
     def code_finished(self, result):
         conversation = self.conversations[self.active_chat_id]
-        conversation["history"] = result.get("history", conversation.get("history", []))
+        conversation["code_history"] = result.get("history", conversation.get("code_history", []))
         reply = result.get("reply", "The agent returned an empty response.")
         conversation["messages"].append({"role": "assistant", "content": reply})
         self.append_message("SCRAP", reply)
