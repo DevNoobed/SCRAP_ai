@@ -9,6 +9,7 @@ import subprocess
 import requests
 import markdown
 import shutil
+import time
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import Qt, QEvent, QThread, Signal, QSettings, QTimer, QStandardPaths
@@ -185,6 +186,11 @@ class MainWindow(QMainWindow):
         self.project_path = self.settings.value("project_path", "")
         self.mode = self.settings.value("mode", "chat")
         self.worker = None
+        self.request_busy = False
+        self.request_started_at = 0
+        self.busy_timer = QTimer(self)
+        self.busy_timer.setInterval(1000)
+        self.busy_timer.timeout.connect(self.update_busy_status)
         self.update_worker = None
         self.download_worker = None
         self.conversations = {}
@@ -258,20 +264,20 @@ class MainWindow(QMainWindow):
         self.workspace_input.setPlaceholderText("No project selected")
         self.workspace_input.setToolTip("Selected folder on this PC")
         side.addWidget(self.workspace_input)
-        choose_project = QPushButton("Choose project folder…")
-        choose_project.clicked.connect(self.choose_project)
-        side.addWidget(choose_project)
+        self.choose_project_button = QPushButton("Choose project folder…")
+        self.choose_project_button.clicked.connect(self.choose_project)
+        side.addWidget(self.choose_project_button)
 
         bottom = QHBoxLayout()
         self.connection = QLabel("Checking server…")
         self.connection.setStyleSheet(f"color:{MUTED};font-size:11px")
         bottom.addWidget(self.connection)
         bottom.addStretch()
-        settings_button = QPushButton("⚙")
-        settings_button.setFixedWidth(38)
-        settings_button.setToolTip("Server settings")
-        settings_button.clicked.connect(self.open_settings)
-        bottom.addWidget(settings_button)
+        self.settings_button = QPushButton("⚙")
+        self.settings_button.setFixedWidth(38)
+        self.settings_button.setToolTip("Server settings")
+        self.settings_button.clicked.connect(self.open_settings)
+        bottom.addWidget(self.settings_button)
         side.addLayout(bottom)
         layout.addWidget(sidebar)
 
@@ -290,6 +296,9 @@ class MainWindow(QMainWindow):
         self.heading.setStyleSheet("font-size:14px;font-weight:600")
         header_row.addWidget(self.heading)
         header_row.addStretch()
+        self.busy_label = QLabel("")
+        self.busy_label.setStyleSheet(f"color:{MUTED};font-size:11px")
+        header_row.addWidget(self.busy_label)
         self.mode_label = QLabel("CHAT")
         self.mode_label.setStyleSheet(f"color:{ACCENT};font-size:10px;font-weight:700;letter-spacing:1.5px")
         header_row.addWidget(self.mode_label)
@@ -429,6 +438,8 @@ class MainWindow(QMainWindow):
                 self.history_list.setCurrentItem(item)
 
     def new_chat(self):
+        if self.request_busy:
+            return
         self.save_active_conversation()
         chat_id = str(uuid.uuid4())
         self.conversations[chat_id] = {
@@ -453,6 +464,8 @@ class MainWindow(QMainWindow):
         self.save_conversations()
 
     def open_conversation(self, item):
+        if self.request_busy:
+            return
         chat_id = item.data(Qt.UserRole)
         if chat_id == self.active_chat_id:
             return
@@ -605,6 +618,8 @@ class MainWindow(QMainWindow):
             self.check_server()
 
     def choose_project(self):
+        if self.request_busy:
+            return
         folder = QFileDialog.getExistingDirectory(self, "Choose a project folder", self.project_path or os.path.expanduser("~"))
         if folder:
             self.project_path = folder
@@ -633,7 +648,7 @@ class MainWindow(QMainWindow):
 
     def send(self):
         prompt = self.prompt.toPlainText().strip()
-        if not prompt or (self.worker and self.worker.isRunning()):
+        if self.request_busy or not prompt or (self.worker and self.worker.isRunning()):
             return
         if self.mode == "code" and (not self.project_path or not Path(self.project_path).is_dir()):
             QMessageBox.information(self, "Choose a project", "Select a project folder before using Code mode.")
@@ -648,8 +663,7 @@ class MainWindow(QMainWindow):
         self.prompt.clear()
         conversation.setdefault("messages", []).append({"role": "user", "content": prompt})
         self.append_message("YOU", prompt)
-        self.send_button.setEnabled(False)
-        self.send_button.setText("…")
+        self.set_request_busy(True)
         self.save_active_conversation()
         self.refresh_history_list()
 
@@ -719,17 +733,49 @@ class MainWindow(QMainWindow):
             shutil.rmtree(Path(stage).parent, ignore_errors=True)
         self.finish_request()
 
+    def set_request_busy(self, busy):
+        self.request_busy = busy
+        self.send_button.setEnabled(not busy)
+        self.send_button.setText("…" if busy else "↑")
+        self.prompt.setEnabled(not busy)
+        self.model_box.setEnabled(not busy)
+        self.chat_mode_button.setEnabled(not busy)
+        self.code_mode_button.setEnabled(not busy)
+        self.new_chat_button.setEnabled(not busy)
+        self.history_list.setEnabled(not busy)
+        self.choose_project_button.setEnabled(not busy)
+        self.settings_button.setEnabled(not busy)
+        if busy:
+            self.request_started_at = time.monotonic()
+            self.busy_label.setText("SCRAP is thinking · 0s")
+            self.busy_timer.start()
+        else:
+            self.busy_timer.stop()
+            self.busy_label.clear()
+
+    def update_busy_status(self):
+        if not self.request_busy:
+            return
+        elapsed = int(time.monotonic() - self.request_started_at)
+        self.busy_label.setText(f"SCRAP is working · {elapsed // 60}m {elapsed % 60:02d}s")
+
     def finish_request(self):
-        self.send_button.setEnabled(True)
-        self.send_button.setText("↑")
+        if not self.request_busy:
+            return
+        self.set_request_busy(False)
         self.save_active_conversation()
         self.refresh_history_list()
 
     def request_failed(self, error):
-        self.append_system_notice("Request failed: " + error)
+        self.append_system_notice("SCRAP could not finish this request. " + error)
         self.finish_request()
 
     def closeEvent(self, event):
+        if self.request_busy:
+            answer = QMessageBox.question(self, "SCRAP is working", "A request is still running. Close SCRAP anyway?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                event.ignore()
+                return
         self.save_active_conversation()
         super().closeEvent(event)
 
