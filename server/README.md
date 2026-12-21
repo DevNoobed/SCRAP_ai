@@ -1,13 +1,12 @@
 # SCRAP Server
 
-The Ubuntu-side service. It runs the agent loop and talks to the local Ollama instance. The Windows desktop is a client only.
+Runs the coding agent and local Ollama model. The desktop app is a client.
 
 ## Requirements
 
-- Ubuntu/Linux
 - Python 3.11+
-- Ollama installed and running
-- A model pulled in Ollama, e.g. `ollama pull qwen2.5-coder:1.5b`
+- [Ollama](https://ollama.com/) installed and running
+- A model, for example: `ollama pull qwen2.5-coder:1.5b`
 
 ## Install
 
@@ -15,26 +14,43 @@ From the repository root:
 
 ```bash
 cd server
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
+python -m venv .venv
 ```
 
-Edit `.env` and set `SCRAP_API_TOKEN` to a long random secret. Keep this token private.
+Activate the environment:
 
-Start for a quick test:
+- Linux/macOS: `source .venv/bin/activate`
+- Windows PowerShell: `.venv\Scripts\Activate.ps1`
+
+Then:
 
 ```bash
-uvicorn main:app --host 0.0.0.0 --port 8000
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-Check from another device at `http://192.168.0.147:8000/v1/health`.
+On Windows, copy `.env.example` to `.env` manually if needed. For another device on a trusted LAN, bind to `0.0.0.0` and connect using the server computer's LAN IP. Do not expose the server directly to the public internet.
+
+## Configuration
+
+Edit `.env`:
+
+- `OLLAMA_URL`: Ollama API URL (default `http://127.0.0.1:11434`)
+- `SCRAP_DEFAULT_MODEL`: default model name
+- `SCRAP_API_TOKEN`: shared secret; set a long random value before allowing LAN clients
+- `SCRAP_WORKSPACE_ROOT`: directory in which SCRAP can create named workspaces
+
+The API token must match the value entered in Desktop > Server settings.
 
 ## Workspaces
 
-Agent file tools are restricted to `SCRAP_WORKSPACE_ROOT`, defaulting to `server/workspaces`. The desktop sends a workspace name such as `default`, not an arbitrary absolute path. Put project copies inside this folder.
+The desktop sends a workspace name, not an arbitrary absolute path. Projects must be inside `SCRAP_WORKSPACE_ROOT`. File operations are constrained to that root.
 
-## Security
+## API
 
-Do not forward port 8000 to the public internet. Use the shared token on your LAN. The preview has file tools only; terminal execution is intentionally not exposed yet. Back up projects before asking an agent to edit them.
+- `GET /v1/health`: server and Ollama status
+- `GET /v1/models`: installed Ollama models
+- `POST /v1/chat`: standard JSON response
+- `POST /v1/chat/stream`: server-sent events for planning, file actions, and the final result
+
