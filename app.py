@@ -525,7 +525,7 @@ class MainWindow(QMainWindow):
         if self.chat.document().isEmpty():
             self.chat.setHtml("<div style='max-width:820px;margin:0 auto'></div>")
         cursor = self.chat.textCursor()
-        cursor.movePosition(cursor.End)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertHtml(self.message_html(speaker, message))
         self.chat.setTextCursor(cursor)
         self.chat.ensureCursorVisible()
@@ -706,7 +706,7 @@ class MainWindow(QMainWindow):
             self.append_message("SCRAP", "")
             self.stream_started = True
         cursor = self.chat.textCursor()
-        cursor.movePosition(cursor.End)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertText(token)
         self.chat.setTextCursor(cursor)
         self.chat.ensureCursorVisible()
