@@ -38,15 +38,25 @@ def visible_entries(folder: Path):
             if p.name not in IGNORED and not p.name.startswith(".scrap-")]
 
 
-def project_snapshot(root: Path):
-    """Build useful workspace context before asking a small local model to act."""
+def project_snapshot(root: Path, progress=None):
+    """Collect a bounded file tree without sorting or traversing the entire project."""
     files = []
-    for path in sorted(root.rglob("*"), key=lambda item: str(item.relative_to(root)).lower()):
-        relative = path.relative_to(root)
-        if any(part in IGNORED or part.startswith(".scrap-") for part in relative.parts):
-            continue
-        if path.is_file():
-            files.append(str(relative).replace("\\", "/"))
+    for current, directories, filenames in os.walk(root):
+        current_path = Path(current)
+        directories[:] = sorted(
+            name for name in directories
+            if name not in IGNORED and not name.startswith(".scrap-")
+        )
+        if progress:
+            relative_folder = current_path.relative_to(root)
+            progress(str(relative_folder) if str(relative_folder) != "." else root.name)
+        for filename in sorted(filenames):
+            if filename.startswith(".scrap-"):
+                continue
+            path = current_path / filename
+            files.append(str(path.relative_to(root)).replace("\\", "/"))
+            if len(files) >= 300:
+                break
         if len(files) >= 300:
             break
 
@@ -96,16 +106,36 @@ class LocalAgentWorker(QThread):
             if not self.project_path.is_dir():
                 raise RuntimeError("Choose an existing project folder first.")
 
+            self.activity.emit("Starting Code mode · checking the selected folder")
             stage = Path(tempfile.mkdtemp(prefix="scrap-project-")) / "workspace"
+            self.activity.emit("Preparing a temporary working copy")
+
+            def copy_progress(directory, names):
+                folder = Path(directory)
+                try:
+                    relative = folder.relative_to(self.project_path)
+                    label = str(relative) if str(relative) != "." else self.project_path.name
+                except ValueError:
+                    label = folder.name
+                self.activity.emit(f"Copying project folder: {label}")
+                return [
+                    name for name in names
+                    if name in IGNORED or name.startswith(".scrap-")
+                ]
+
             shutil.copytree(
                 self.project_path, stage,
-                ignore=shutil.ignore_patterns(*IGNORED, ".scrap-*"),
+                ignore=copy_progress,
                 symlinks=True
             )
-            self.activity.emit("Created an isolated working copy of your project")
+            self.activity.emit("Working copy ready · scanning project files")
 
             headers = {"X-SCRAP-Token": self.token} if self.token else {}
-            snapshot = project_snapshot(stage)
+            snapshot = project_snapshot(
+                stage,
+                progress=lambda folder: self.activity.emit(f"Scanning project folder: {folder}")
+            )
+            self.activity.emit("Project scan complete · preparing the coding task")
             messages = [{
                 "role": "system",
                 "content": (
@@ -131,7 +161,8 @@ class LocalAgentWorker(QThread):
             messages.append({"role": "user", "content": self.prompt})
             activity = []
             for step in range(self.max_steps):
-                self.activity.emit(f"Waiting for {self.model} · iteration {step + 1}/{self.max_steps}")
+                self.activity.emit(f"Sending task to {self.model} · iteration {step + 1}/{self.max_steps}")
+                self.activity.emit(f"Waiting for {self.model} to respond · iteration {step + 1}/{self.max_steps}")
                 response = requests.post(
                     f"{self.server_url}/v1/ollama/chat",
                     json={
@@ -174,6 +205,10 @@ class LocalAgentWorker(QThread):
                             "write_file": f"Editing {args.get('path', 'file')}",
                             "run_command": f"Requesting approval to run: {args.get('command', 'command')}",
                         }.get(name, f"Unknown tool: {name}")
+                        if name == "write_file":
+                            label = f"Waiting for permission to create or edit {args.get('path', 'file')}"
+                        elif name == "read_file":
+                            label = f"Waiting for permission to read {args.get('path', 'file')}"
                         self.activity.emit(label)
                         activity.append(label)
                         result = self.execute_local_tool(stage, name, args)
