@@ -3,10 +3,18 @@ name: SCRAP Server Tests
 on:
   push:
     branches:
+      - server
       - scrap-0.6.0-server
+    paths:
+      - "server/**"
+      - ".github/workflows/server-tests.yml"
   pull_request:
     branches:
+      - server
       - scrap-0.6.0-server
+    paths:
+      - "server/**"
+      - ".github/workflows/server-tests.yml"
 
 jobs:
   test:
