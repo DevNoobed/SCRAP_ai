@@ -1,4 +1,4 @@
-name: SCRAP 0.6.0 Windows Release
+name: SCRAP 0.6.1 Windows Release
 
 on:
   push:
@@ -13,12 +13,12 @@ permissions:
   contents: write
 
 concurrency:
-  group: scrap-060-windows-release
+  group: scrap-061-windows-release
   cancel-in-progress: true
 
 jobs:
   build-windows:
-    name: Build and publish SCRAP 0.6.0 Windows installer
+    name: Build and publish SCRAP 0.6.1 Windows installer
     runs-on: windows-latest
     steps:
       - name: Check out source
@@ -48,7 +48,7 @@ jobs:
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SCRAP-0.6.0-Windows-x64
+          name: SCRAP-0.6.1-Windows-x64
           path: desktop/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 30
@@ -56,17 +56,19 @@ jobs:
       - name: Publish official GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.6.0
-          name: SCRAP v0.6.0
+          tag_name: v0.6.1
+          name: SCRAP v0.6.1
           target_commitish: ${{ github.sha }}
           prerelease: false
           generate_release_notes: true
           body: |
-            **SCRAP 0.6.0 — Official Release**
+            **SCRAP 0.6.1 — Official Release**
 
-            SCRAP is a free, open-source local-first coding agent. The desktop
-            app connects to a SCRAP Server running Ollama and executes its
-            supported project tools locally inside the selected workspace.
+            This release fixes Tauri permissions for SCRAP's agent activity
+            event listeners, allowing the desktop app to receive tool activity
+            updates during a chat.
+
+            SCRAP is a free, open-source local-first coding agent.
 
             Download the Windows installer below.
           files: desktop/src-tauri/target/release/bundle/nsis/*.exe
