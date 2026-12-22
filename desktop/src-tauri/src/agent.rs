@@ -140,10 +140,21 @@ pub async fn send_message(
     let mut request = client.get(format!("{base}/v1/capabilities"));
     if !token.trim().is_empty() { request = request.header("X-SCRAP-Token", token.trim()); }
     let capabilities = request.send().await.map_err(|error| format!("Cannot reach SCRAP server: {error}"))?;
-    if !capabilities.status().is_success() {
+    if capabilities.status().as_u16() == 404 {
+        // Older SCRAP servers do not expose capability discovery. Verify the
+        // compatible model endpoint instead of rejecting an otherwise usable server.
+        let mut fallback = client.get(format!("{base}/v1/models"));
+        if !token.trim().is_empty() { fallback = fallback.header("X-SCRAP-Token", token.trim()); }
+        let legacy = fallback.send().await.map_err(|error| format!("Cannot reach SCRAP server: {error}"))?;
+        if !legacy.status().is_success() {
+            return Err(format!("SCRAP server rejected the connection ({}). Check the server URL and token.", legacy.status()));
+        }
+        let _ = legacy.json::<Value>().await.map_err(|error| format!("Invalid SCRAP models response: {error}"))?;
+    } else if !capabilities.status().is_success() {
         return Err(format!("SCRAP server rejected the connection ({}). Check the server URL and token.", capabilities.status()));
+    } else {
+        let _ = capabilities.json::<Value>().await.map_err(|error| format!("Invalid server capabilities response: {error}"))?;
     }
-    let _ = capabilities.json::<Value>().await.map_err(|error| format!("Invalid server capabilities response: {error}"))?;
 
     let mut conversation = vec![json!({
         "role":"system",
@@ -207,11 +218,28 @@ pub async fn get_server_models(server_url: String, token: String) -> Result<Valu
     let client = reqwest::Client::new();
     let mut request = client.get(format!("{base}/v1/models/details"));
     if !token.trim().is_empty() { request = request.header("X-SCRAP-Token", token.trim()); }
-    let response = request.send().await.map_err(|error| format!("Cannot reach SCRAP server: {error}"))?;
+    let mut response = request.send().await.map_err(|error| format!("Cannot reach SCRAP server: {error}"))?;
+
+    if response.status().as_u16() == 404 {
+        let mut fallback = client.get(format!("{base}/v1/models"));
+        if !token.trim().is_empty() { fallback = fallback.header("X-SCRAP-Token", token.trim()); }
+        response = fallback.send().await.map_err(|error| format!("Cannot reach SCRAP server: {error}"))?;
+    }
+
     let status = response.status();
     let body = response.json::<Value>().await.map_err(|error| error.to_string())?;
     if !status.is_success() {
         return Err(body.get("detail").and_then(Value::as_str).unwrap_or("Could not load models").to_string());
     }
-    Ok(body)
+
+    let models = body.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
+    let normalized = models.into_iter().map(|model| {
+        if let Some(name) = model.as_str() {
+            json!({"name":name})
+        } else {
+            model
+        }
+    }).collect::<Vec<Value>>();
+
+    Ok(json!({"models":normalized,"default":body.get("default").cloned().unwrap_or(Value::Null)}))
 }
