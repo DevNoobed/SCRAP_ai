@@ -1,20 +1,21 @@
 # SCRAP Server 0.6.0 (development)
 
-The SCRAP server is a lightweight Ollama gateway. The Rust desktop application
-owns the coding-agent loop, project files, tool execution, approvals, and diffs.
-The server does not execute project commands on behalf of the model.
+The SCRAP server is a lightweight Ollama gateway. The Rust desktop
+application owns the coding-agent loop, project files, tool execution,
+approvals, activity events, and diffs.
 
 ## Architecture
 
 - **Desktop (Rust/Tauri):** conversations, turns, agent controller, tool
   registry, workspace access, permissions, activity events, and change review.
 - **Server (Python/FastAPI):** authenticated requests, Ollama model discovery,
-  and transparent Ollama chat proxy.
+  capability discovery, and transparent Ollama chat proxy.
 - **Ollama:** local model inference and native tool-call generation.
 
-The proxy forwards tool definitions, assistant tool-call messages, tool
-results, and streaming responses. The desktop validates and executes tools,
-then sends the result messages back to Ollama.
+The server forwards tool definitions, assistant tool-call messages, tool
+results, and streaming responses. It does not execute project tools or
+terminal commands. The desktop validates and executes tools, then sends the
+result messages back to Ollama.
 
 See [PROTOCOL-0.6.md](PROTOCOL-0.6.md) for the request/response lifecycle.
 
@@ -59,7 +60,6 @@ development server directly to the public internet.
 - `OLLAMA_URL`: Ollama API URL (default `http://127.0.0.1:11434`)
 - `SCRAP_DEFAULT_MODEL`: fallback model name
 - `SCRAP_API_TOKEN`: shared secret for desktop clients
-- `SCRAP_WORKSPACE_ROOT`: legacy server-side workspace root
 
 ## API
 
@@ -69,16 +69,13 @@ development server directly to the public internet.
 - `GET /v1/models/details`: installed model metadata
 - `POST /v1/ollama/chat`: authenticated transparent Ollama chat proxy;
   supports native tool calls and NDJSON streaming
-- `POST /v1/chat` and `POST /v1/chat/stream`: legacy server-workspace
-  agent endpoints retained temporarily for older clients
 
-All authenticated endpoints accept the `X-SCRAP-Token` header when a token
-is configured. If no token is configured, authentication is disabled; set a
+Authenticated endpoints accept the `X-SCRAP-Token` header when a token is
+configured. If no token is configured, authentication is disabled; set a
 strong token before allowing LAN clients to connect.
 
 ## Development status
 
 This is the 0.6.0 server foundation, not a production-hardened public service.
-The legacy server-side agent endpoints are retained for compatibility while
-the new desktop-owned agent is implemented. Do not run both agent loops for
-the same task.
+The old server-side agent endpoints have been removed from this development
+branch: the new desktop owns all coding-agent actions and permissions.
