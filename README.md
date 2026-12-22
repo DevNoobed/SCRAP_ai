@@ -1,30 +1,37 @@
 # SCRAP
 
-A local-first AI coding agent. SCRAP Desktop works on project folders on your own PC. The AI model runs through an Ollama server you control. No paid API keys or SCRAP-hosted account are required.
+A free, open-source, local-first AI coding agent. SCRAP Desktop works on a project folder on your PC. The model runs through an Ollama server you control. No paid API key or SCRAP-hosted account is required.
 
-> **SCRAP 0.6.0 is being rebuilt.** The new Tauri 2 + Rust + TypeScript desktop application is under `desktop/`. It is an early development shell, not a replacement for the stable 0.5.x app yet. See [desktop setup](desktop/README.md) and the [0.6.0 architecture](desktop/ARCHITECTURE.md).
+## SCRAP 0.6.0
 
-## Stable 0.5.x application
+The 0.6.0 desktop app is built with Tauri 2, Rust and TypeScript.
 
-The existing Python/PySide6 desktop app and FastAPI server remain available on this branch as the stable 0.5.x implementation while the 0.6.0 rebuild is developed separately.
+- Connects to a SCRAP Server and discovers installed Ollama models.
+- Runs a desktop-owned agent loop using Ollama's native tool-call protocol.
+- Provides workspace-scoped `list_files`, `read_file`, and `write_file` tools.
+- Provides a restricted `run_command` tool for supported build and test commands.
+- Shows real agent steps and tool results in the conversation.
+- Keeps project file access and command execution on the desktop PC.
 
-## How the 0.5.x app works
+The agent is an early 0.6.0 release: conversations are currently in memory, file edits are written directly to the selected workspace, and terminal execution is restricted to a small allowlist. It is not a full OS sandbox or a replacement for reviewing your changes.
 
-- Desktop PC: opens your project folder, creates a temporary working copy, runs approved project commands, and shows a diff review.
-- AI server: runs Ollama and provides model responses. It does not need access to your project files.
-- Review: SCRAP does not copy staged file edits into your original project until you choose Apply changes.
+## Architecture
 
-## 0.5.x quick start
+- **Desktop:** opens the workspace, runs the agent loop, validates tool names and paths, executes project tools and displays activity.
+- **SCRAP Server:** authenticates clients, lists Ollama models, reports capabilities and forwards chat/tool-call messages.
+- **Ollama:** runs the model on hardware you control.
 
-### 1. Set up the AI server
+The server does not receive direct access to your project folder and does not execute project commands.
 
-Requirements: Linux, macOS, or Windows, Python 3.11+, and Ollama.
+## Server setup
 
-Install Ollama and pull a coding model:
+Requirements: Python 3.11+, Ollama and at least one installed model.
 
-    ollama pull qwen2.5-coder:1.5b
+Pull a model, for example:
 
-Clone the repository and install the server:
+    ollama pull qwen3:4b
+
+Install the server:
 
     git clone https://github.com/DevNoobed/SCRAP_ai.git
     cd SCRAP_ai/server
@@ -32,36 +39,33 @@ Clone the repository and install the server:
 
 Activate the environment:
 
-- Linux/macOS: source .venv/bin/activate
-- Windows PowerShell: .venv\\Scripts\\Activate.ps1
+- Linux/macOS: `source .venv/bin/activate`
+- Windows PowerShell: `.venv\\Scripts\\Activate.ps1`
 
-Then install and start:
+Then:
 
     pip install -r requirements.txt
 
-Copy .env.example to .env, set a long random SCRAP_API_TOKEN, and start:
+Copy `.env.example` to `.env`, set a long random `SCRAP_API_TOKEN`, and start:
 
     uvicorn main:app --host 0.0.0.0 --port 8000
 
-Use 0.0.0.0 only when other devices on your trusted private network need to connect. Restrict port 8000 in your firewall. Do not expose this development server directly to the public internet.
+Use `0.0.0.0` only when other trusted devices on your private network need to connect. Restrict port 8000 in your firewall. Do not expose this server directly to the public internet.
 
-### 2. Install SCRAP Desktop
+## Desktop setup
 
-Download the latest SCRAP-Setup installer from GitHub Releases.
+Download the Windows installer from [GitHub Releases](https://github.com/DevNoobed/SCRAP_ai/releases).
 
-To run the 0.5.x app from source:
+To build from source, install Rust stable, Node.js 20+ and the Tauri 2 platform prerequisites. Then:
 
-    pip install -r requirements.txt
-    python app.py
+    cd desktop
+    npm install
+    npm run tauri dev
 
-## 0.6.0 development
+## Safety notes
 
-See [desktop/README.md](desktop/README.md) for Tauri development requirements and commands. The new desktop currently contains the interface foundation and native project-folder selection; its Ollama agent, persistent conversations, workspace tools and verification system are still being built.
-
-## Privacy and security
-
-- Project files are intended to be read and staged locally by the desktop app. The model server receives prompts and file contents needed for the task.
-- Keep the server API token private.
-- Keep the AI server on a trusted network and restrict inbound access with your firewall.
-- Back up important projects. Review diffs before applying.
-- Terminal approvals are not a full operating-system sandbox.
+- The agent can read and write files inside the selected project folder.
+- `run_command` accepts only supported build/test/status commands; arbitrary shell commands are blocked.
+- File edits are direct in this release. Back up important work and inspect changes in your editor or version control.
+- The model receives prompts and the file contents needed for the task.
+- Keep your server token private and restrict server access to trusted devices.
