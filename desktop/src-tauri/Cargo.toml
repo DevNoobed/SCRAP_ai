@@ -1,0 +1,19 @@
+[package]
+name = "scrap-desktop"
+version = "0.6.0"
+description = "SCRAP open-source AI coding agent"
+authors = ["SCRAP contributors"]
+edition = "2021"
+
+[lib]
+name = "scrap_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+rfd = "0.15"
+reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
+serde_json = "1"

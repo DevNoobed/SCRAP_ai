@@ -1,0 +1,46 @@
+name: SCRAP 0.6.0 checks
+
+on:
+  push:
+    branches:
+      - scrap-0.6.0
+    paths:
+      - "desktop/**"
+      - ".github/workflows/scrap-0.6.0-checks.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/scrap-0.6.0-checks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scrap-060-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: TypeScript and frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run build
+
+  rust:
+    name: Tauri Rust check (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check desktop Rust crate
+        run: cargo check --manifest-path desktop/src-tauri/Cargo.toml
