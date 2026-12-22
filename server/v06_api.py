@@ -11,7 +11,7 @@ from fastapi import APIRouter, Header, HTTPException
 
 router = APIRouter()
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-DEFAULT_MODEL = os.getenv("SCRAP_DEFAULT_MODEL", "qwen2.5-coder:1.5b")
+DEFAULT_MODEL = os.getenv("SCRAP_DEFAULT_MODEL", "qwen3:4b")
 API_TOKEN = os.getenv("SCRAP_API_TOKEN", "").strip()
 
 
