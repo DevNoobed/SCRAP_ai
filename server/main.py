@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 load_dotenv()
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-DEFAULT_MODEL = os.getenv("SCRAP_DEFAULT_MODEL", "qwen2.5-coder:1.5b")
+DEFAULT_MODEL = os.getenv("SCRAP_DEFAULT_MODEL", "qwen3:4b")
 API_TOKEN = os.getenv("SCRAP_API_TOKEN", "").strip()
 
 app = FastAPI(title="SCRAP Server", version="0.6.0-dev")
@@ -102,7 +102,7 @@ def ollama_chat(payload: dict[str, Any], x_scrap_token: str | None = Header(defa
                 try:
                     for line in response.iter_lines():
                         if line:
-                            yield line + b"\\n"
+                            yield line + b"\n"
                 finally:
                     response.close()
 
