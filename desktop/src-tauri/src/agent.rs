@@ -98,7 +98,16 @@ fn execute_tool(root: &Path, name: &str, args: &Value) -> Result<String, String>
             if !allowed {
                 return Err("Command blocked. Supported commands: npm run build, npm test, cargo check, cargo test, python -m unittest, python -m pytest, git status, git diff --stat. No shell commands or arbitrary scripts are allowed in this build.".into());
             }
-            let output = Command::new(parts[0]).args(&parts[1..]).current_dir(root).output()
+            let mut command = if parts[0] == "npm" {
+                let mut npm = Command::new("cmd.exe");
+                npm.args(["/C", "npm"]).args(&parts[1..]);
+                npm
+            } else {
+                let mut executable = Command::new(parts[0]);
+                executable.args(&parts[1..]);
+                executable
+            };
+            let output = command.current_dir(root).output()
                 .map_err(|error| format!("Could not start command: {error}"))?;
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
