@@ -266,3 +266,14 @@ button { color: inherit; }
   .conversation { padding-inline: 20px; }
   .topbar { padding-inline: 18px; }
 }
+
+.agent-activity { margin: 8px 0 12px; padding: 9px 12px; border: 1px solid #303030; border-radius: 9px; background: #171717; color: #bdbdbd; font-size: 12px; }
+.agent-activity summary { cursor: pointer; color: #dedede; }
+.activity-list { display: flex; flex-direction: column; gap: 7px; padding-top: 10px; }
+.activity-row { display: flex; align-items: flex-start; gap: 8px; line-height: 1.4; }
+.activity-mark { flex: 0 0 12px; color: #888; }
+.activity-row.success .activity-mark { color: #8bc69a; }
+.activity-row.error .activity-mark { color: #ff777d; }
+.activity-row.warning .activity-mark { color: #e6bd72; }
+.working-label { color: #999; font-size: 11px; font-weight: 400; }
+.new-chat:disabled, .project-item:disabled, .send-button:disabled { opacity: .5; cursor: wait; }
