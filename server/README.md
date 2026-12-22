@@ -1,4 +1,4 @@
-# SCRAP Server 0.6.0 (development)
+# SCRAP Server 0.6.0
 
 The SCRAP server is a lightweight Ollama gateway. The Rust desktop
 application owns the coding-agent loop, project files, tool execution,
