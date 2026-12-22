@@ -3,83 +3,59 @@
 ## Desktop shell
 
 - Tauri 2 hosts the Windows desktop application.
-- Rust owns native capabilities and will own the agent controller, workspace access, permissions and persistence.
+- Rust owns the agent controller, workspace access, tool validation and execution.
 - TypeScript renders the interface and sends requests to Rust through Tauri commands/events.
 - CSS owns the visual system.
 
-## Current implementation
+## Implemented
 
-The first milestone creates the Tauri/Vite application under `desktop/`.
-
-Implemented:
-- Sketch-inspired dark layout.
-- Projects and Other Chats sidebar sections.
-- New-chat navigation (currently in memory).
-- Model selector presentation (currently local UI state).
+- Dark chat interface with Projects and Other Chats sections.
 - Native project-folder picker.
-- Message composer and conversation bubbles.
+- Server URL and optional token configuration.
+- Ollama model discovery through the SCRAP Server.
+- Rust-owned agent loop using Ollama native `tool_calls`.
+- Workspace-scoped `list_files`, `read_file`, and `write_file` tools.
+- Restricted `run_command` executor using a fixed command allowlist and no shell interpolation.
+- Tauri activity events for model requests, tool starts, successes and failures; the UI renders them in the conversation.
 
-Not implemented yet:
-- Ollama connection and live model list.
-- Persistent conversations and turns.
-- Agent loop and native tool-call parsing.
-- Project indexing and source-file tools.
-- Approval system, diff review and rollback.
-- Syntax diagnostics and test runner.
+## Not implemented yet
 
-## Planned Rust modules
-
-The agent engine should remain independent of Tauri UI code so it can be tested without launching the desktop application.
-
-```text
-src-tauri/src/
-  agent/
-    controller.rs
-    loop.rs
-    prompts.rs
-    tools/
-      mod.rs
-      registry.rs
-      filesystem.rs
-      terminal.rs
-  conversations/
-    mod.rs
-    storage.rs
-    turns.rs
-  workspace/
-    mod.rs
-    index.rs
-    changes.rs
-  ollama/
-    mod.rs
-    client.rs
-  permissions/
-    mod.rs
-  lib.rs
-  main.rs
-```
+- Persistent conversations and turn recovery.
+- File diff review, staged changes and rollback.
+- User approval prompts for additional command capabilities.
+- Broad language/framework-specific diagnostics.
+- Project indexing beyond on-demand file listing and reading.
+- Streaming assistant tokens.
 
 ## Agent turn lifecycle
 
-A turn is a persisted unit of work, not one model response. It may contain multiple model requests, tool calls, tool results, approval requests, activity events and verification results.
+A turn is a persisted unit of work in the planned architecture. The current implementation keeps the conversation in memory and performs up to 12 model/tool cycles per turn.
 
-Expected lifecycle:
+The current lifecycle is:
 
-`queued -> understanding -> planning -> working -> waiting_approval -> verifying -> completed`
+`queued -> connecting -> model_request -> tool_execution -> completed`
 
-Terminal states also include `failed` and `cancelled`. The implementation must persist intermediate events so an interrupted turn can be diagnosed and, where safe, resumed.
+A turn can also fail on server, model, or tool errors. Tool activity is emitted to the frontend as it occurs.
 
 ## Tool execution contract
 
-Every tool must have:
+Every tool has:
 - A stable name and JSON input schema.
-- Validated arguments.
-- A permission policy.
-- A workspace-scoped executor.
+- A fixed executor selected by the Rust registry.
+- Workspace path validation for filesystem operations.
 - A structured result, including errors.
 
-The model may request actions, but Rust validates and executes them. Model-generated text that resembles JSON is not treated as an executable tool call.
+The model may request actions, but Rust selects the executor by an allowlisted tool name. Model-generated plain text that resembles JSON is not treated as an executable tool call.
+
+## Current tool policy
+
+- `list_files`: list one directory inside the selected workspace.
+- `read_file`: read text files up to 150 KB inside the selected workspace.
+- `write_file`: create or replace files up to 250 KB; parent directories must already exist.
+- `run_command`: run only the supported fixed command list; arbitrary shell commands are rejected.
+
+File writes are direct in 0.6.0. Users should back up important projects and inspect changes in their editor or version control.
 
 ## Verification
 
-Diagnostics should be capability-based: detect installed language tooling and report which checks were actually run. A missing compiler or linter is a skipped check, not a successful check. Terminal execution requires explicit approval and is not considered a security sandbox.
+Diagnostics are capability-based: a command is reported as successful only when it actually exits successfully. Missing commands and failed checks are reported as tool errors, not successful verification.
