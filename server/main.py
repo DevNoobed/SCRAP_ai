@@ -18,7 +18,11 @@ OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 DEFAULT_MODEL = os.getenv("SCRAP_DEFAULT_MODEL", "qwen2.5-coder:1.5b")
 API_TOKEN = os.getenv("SCRAP_API_TOKEN", "").strip()
 
-app = FastAPI(title="SCRAP Server", version="0.3.0")
+app = FastAPI(title="SCRAP Server", version="0.6.0-dev")
+
+from v06_api import router as v06_router
+
+app.include_router(v06_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
