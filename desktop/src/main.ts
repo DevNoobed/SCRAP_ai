@@ -26,7 +26,6 @@ const activityListener = listen<Activity>("scrap-agent-activity", event => {
   runningMessage.activities = runningMessage.activities || []
   runningMessage.activities.push(event.payload)
   render()
-void refreshInstalledModels().catch(() => {})
 })
 
 function escapeHtml(value: string): string {
@@ -192,3 +191,4 @@ async function sendMessage(): Promise<void> {
 }
 
 render()
+void refreshInstalledModels().catch(() => {})
