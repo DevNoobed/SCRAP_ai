@@ -25,7 +25,7 @@ def capabilities(x_scrap_token: str | None = Header(default=None)):
     """Describe the server protocol so desktop clients can adapt safely."""
     require_token(x_scrap_token)
     return {
-        "server_version": "0.6.0-dev",
+        "server_version": "0.6.0",
         "protocol_version": 1,
         "model_backend": "ollama",
         "features": {
