@@ -3,6 +3,11 @@ name: Build Windows installer
 on:
   push:
     branches: [main]
+    paths:
+      - "app.py"
+      - "requirements.txt"
+      - "installer.iss"
+      - "SCRAP.spec"
   workflow_dispatch:
 
 permissions:
