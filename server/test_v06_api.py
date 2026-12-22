@@ -31,7 +31,7 @@ class FakeResponse:
 class ServerDiscoveryTests(unittest.TestCase):
     def test_capabilities_describe_desktop_owned_tools(self):
         result = v06_api.capabilities(None)
-        self.assertEqual(result["server_version"], "0.6.0-dev")
+        self.assertEqual(result["server_version"], "0.6.0")
         self.assertTrue(result["features"]["native_tool_call_passthrough"])
         self.assertFalse(result["features"]["server_side_project_tools"])
         self.assertEqual(result["tool_execution"], "desktop")
