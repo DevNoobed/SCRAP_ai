@@ -1,6 +1,6 @@
 # SCRAP Desktop 0.6.0
 
-The new SCRAP desktop application is being rebuilt with Tauri 2, Rust, TypeScript and CSS.
+The SCRAP desktop application uses Tauri 2, Rust and TypeScript. It connects to a SCRAP Server that proxies requests to Ollama.
 
 ## Requirements
 
@@ -24,8 +24,20 @@ Build a production bundle:
 npm run tauri build
 ```
 
-## Current milestone
+## Included in 0.6.0
 
-This is the first desktop-shell milestone. It includes the sketch-based interface, in-memory chat navigation, model selector presentation and native project-folder selection.
+- Dark chat interface with project selection and multiple in-memory chats.
+- Server URL and optional API-token settings.
+- Installed Ollama model discovery and model selection.
+- Rust-owned agent loop using native Ollama tool calls.
+- Workspace tools: `list_files`, `read_file`, and `write_file`.
+- Restricted `run_command` for selected build, test and Git status commands.
+- Live activity events displayed in the chat.
 
-The Ollama connection, persistent conversations, coding-agent loop, project tools, permissions and verification engine are not connected yet. They will be implemented in subsequent milestones.
+## Current limitations
+
+- Chat history is not persisted between app restarts.
+- File writes are applied directly; a visual diff/approval workflow is not included yet.
+- Terminal commands are intentionally allowlisted; arbitrary shell execution is not supported.
+- Tool support depends on the selected Ollama model correctly producing native tool calls.
+- The command allowlist is intentionally small and may need expanding for individual languages and frameworks.
