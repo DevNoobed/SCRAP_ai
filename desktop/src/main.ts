@@ -13,8 +13,9 @@ let conversations: Conversation[] = [{ id: 1, title: "New chat", messages: [] }]
 let activeConversationId = 1
 let nextConversationId = 2
 let selectedProject = ""
-let selectedModel = "qwen3:4b"
-let availableModels = ["qwen3:4b", "qwen2.5-coder:3b"]
+let selectedModel = ""
+let availableModels: string[] = []
+let modelLoadError = ""
 let busy = false
 let runningMessage: ChatMessage | null = null
 let serverUrl = localStorage.getItem("scrap.serverUrl") || "http://192.168.0.147:8000"
@@ -25,6 +26,7 @@ const activityListener = listen<Activity>("scrap-agent-activity", event => {
   runningMessage.activities = runningMessage.activities || []
   runningMessage.activities.push(event.payload)
   render()
+void refreshInstalledModels().catch(() => {})
 })
 
 function escapeHtml(value: string): string {
@@ -54,7 +56,7 @@ function renderSidebar(): string {
     '<span class="item-subtitle">' + (selectedProject ? escapeHtml(selectedProject) : "Choose a folder to get started") + '</span></button></section>' +
     '<section class="sidebar-section other-chats"><div class="section-title">Other Chats</div>' + chats + '</section>' +
     '<div class="sidebar-bottom"><button class="settings-button" id="settings-button">Server Settings</button>' +
-    '<div class="sidebar-version">SCRAP 0.6.0 · LOCAL AGENT</div></div></aside>'
+    '<div class="sidebar-version">SCRAP 0.6.1 · LOCAL AGENT</div></div></aside>'
 }
 
 function renderActivity(activities: Activity[] = []): string {
@@ -81,7 +83,9 @@ function renderMessages(): string {
 
 function render(): void {
   const projectName = selectedProject ? selectedProject.split(/[\\/]/).filter(Boolean).pop() || "" : "New Chat"
-  const options = availableModels.map(model => '<option value="' + escapeHtml(model) + '" ' + (selectedModel === model ? "selected" : "") + '>' + escapeHtml(model) + '</option>').join("")
+  const options = availableModels.length
+    ? availableModels.map(model => '<option value="' + escapeHtml(model) + '" ' + (selectedModel === model ? "selected" : "") + '>' + escapeHtml(model) + '</option>').join("")
+    : '<option value="">No installed models found</option>'
   app!.innerHTML = '<div class="app-shell">' + renderSidebar() +
     '<main class="main-panel"><header class="topbar"><div class="project-context">' + escapeHtml(projectName) + '</div>' +
     '<div class="topbar-status"><span class="status-dot"></span> ' + (busy ? "Agent running" : "Connected locally") + '</div></header>' +
@@ -89,7 +93,7 @@ function render(): void {
     '<footer class="composer-area"><div class="composer"><textarea id="prompt-input" rows="1" placeholder="Ask SCRAP to inspect or build something…" aria-label="Message SCRAP" ' + (busy ? "disabled" : "") + '></textarea>' +
     '<div class="composer-actions"><select id="model-picker" aria-label="Select model" ' + (busy ? "disabled" : "") + '>' + options + '</select>' +
     '<button class="send-button" id="send-button" aria-label="Send message" ' + (busy ? "disabled" : "") + '>' + (busy ? "…" : "↑") + '</button></div></div>' +
-    '<div class="composer-note">' + (selectedProject ? "Project files stay on your machine. Terminal commands are restricted to supported checks." : "Choose a project folder to enable coding tools.") + '</div></footer></main></div>'
+    '<div class="composer-note">' + (modelLoadError ? escapeHtml(modelLoadError) : availableModels.length ? "Installed Ollama models · " + availableModels.length : "Connecting to Ollama and loading installed models…") + ' · ' + (selectedProject ? "Project files stay on your machine. Terminal commands are restricted to supported checks." : "Choose a project folder to enable coding tools.") + '</div></footer></main></div>'
 
   bindEvents()
   const conversation = document.querySelector("#conversation")
@@ -134,11 +138,24 @@ async function configureServer(): Promise<void> {
   localStorage.setItem("scrap.serverUrl", serverUrl)
   localStorage.setItem("scrap.serverToken", serverToken)
   try {
+    await refreshInstalledModels()
+  } catch (error) { window.alert("Saved server settings, but model discovery failed: " + String(error)) }
+}
+
+async function refreshInstalledModels(): Promise<void> {
+  try {
     const result = await invoke<{ models: Array<{ name: string }> }>("get_server_models", { serverUrl, token: serverToken })
     availableModels = result.models.map(model => model.name).filter(Boolean)
-    if (!availableModels.includes(selectedModel) && availableModels.length) selectedModel = availableModels[0]
+    modelLoadError = availableModels.length ? "" : "Ollama is reachable, but no models are installed."
+    if (!availableModels.includes(selectedModel)) selectedModel = availableModels[0] || ""
+  } catch (error) {
+    availableModels = []
+    selectedModel = ""
+    modelLoadError = "Could not load installed models: " + String(error)
+    throw error
+  } finally {
     render()
-  } catch (error) { window.alert("Saved server settings, but model discovery failed: " + String(error)) }
+  }
 }
 
 async function sendMessage(): Promise<void> {
