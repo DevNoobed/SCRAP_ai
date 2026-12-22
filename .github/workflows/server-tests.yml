@@ -1,0 +1,30 @@
+name: SCRAP Server Tests
+
+on:
+  push:
+    branches:
+      - scrap-0.6.0-server
+  pull_request:
+    branches:
+      - scrap-0.6.0-server
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install server dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r server/requirements.txt
+
+      - name: Run server tests
+        working-directory: server
+        run: python -m unittest discover -s . -p "test_*.py" -v
